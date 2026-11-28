@@ -31,7 +31,7 @@ d.line([x0 - 8 * SS, 130 * SS - 14 * SS, x0 - 8 * SS, y + 14 * SS], fill="#0F172
 d.text((x0 - 70 * SS, y + 22 * SS), "总厚 1.60 ±0.16 mm", fill="#0F172A", font=f3)
 d.text((40 * SS, y + 62 * SS), "50 Ω 单端（L1/L4 微带，H = 0.11 mm）：线宽 0.18–0.20 mm；90 Ω 差分（USB D±）：0.15/0.15 mm，间距 0.10 mm",
        fill="#334155", font=f3)
-d.text((40 * SS, y + 90 * SS), "内层平面与信号层间距 0.11 mm，回流路径短；天线下方 4 层全部挖空（8 × 6 mm 净空）",
+d.text((40 * SS, y + 90 * SS), "内层平面与信号层间距 0.11 mm，回流路径短；WROOM 天线左侧外伸，板内 3.5×18 mm 区域四层禁铜",
        fill="#334155", font=f3)
 img.resize((W * 2, H * 2), Image.LANCZOS).save("../images/叠层剖面.png")
 print("ok")

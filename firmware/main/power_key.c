@@ -55,7 +55,10 @@ static void key_task(void *arg)
     bool prev = false;
     uint32_t t0 = 0;
     for (;;) {
-        bool now = (gpio_get_level(PIN_PWR_KEY) == 0);    // 按键把栅极拉低 = 按下
+        bool now = prev;
+        bool sampled = false;
+        if (ui_power_key_pressed(&sampled) == 0) now = sampled;
+        /* I²C 抖动时保持上一状态，不能误判为松键或关机。 */
         if (now && !prev) {                               // 按下沿
             t0 = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
             s_press_ms = t0;
@@ -93,18 +96,9 @@ static void key_task(void *arg)
 int power_key_init(void)
 {
 #if POWER_KEY_ENABLE
-    /* V1.3：PWR_KEY 单独引到 IO35，按住时与栅极同电位，可安全检测 */
-    gpio_config_t gi = {
-        .pin_bit_mask = 1ULL << PIN_PWR_KEY,
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    gpio_config(&gi);
-    latch_on();                                       // 最优先，先自锁再说别的
-    ESP_LOGI(TAG, "power latch held on GPIO%d, key sense on GPIO%d",
-             PIN_PWR_HOLD, PIN_PWR_KEY);
+    /* 自锁必须先于 I²C 和外设初始化；V2 的按键检测稍后再走 AW9523B。 */
+    latch_on();
+    ESP_LOGI(TAG, "power latch held on GPIO%d, key sense on AW9523B P1_7", PIN_PWR_HOLD);
 #endif
     return 0;
 }

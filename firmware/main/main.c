@@ -6,7 +6,9 @@
 #include "console.h"
 #include "i2c_bus.h"
 #include "imu.h"
+#include "ir.h"
 #include "net.h"
+#include "nfc.h"
 #include "pcm.h"
 #include "power.h"
 #include "power_key.h"
@@ -250,15 +252,15 @@ void app_main(void)
 {
     ESP_LOGI(TAG, "Butler M35 node booting");
 
+    power_key_init();                              // 最先：抢在松键前锁住电源
+
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();
         nvs_flash_init();
     }
 
-    power_key_init();                              // 最先：抢在松键前锁住电源（装补丁电路才有实际动作）
-
-    gpio_install_isr_service(0);                   // V1.3：IMU / IOX 中断共用
+    gpio_install_isr_service(0);                   // V2：IMU INT1 使用
 
     if (i2c_bus_init() != 0) {
         ESP_LOGE(TAG, "I2C bus init failed");
@@ -266,10 +268,18 @@ void app_main(void)
 
     if (ui_init() != 0) {                          // 先有灯，后面出错能看见
         ESP_LOGW(TAG, "expander missing, 无按键/灯，仅 USB 调试");
+    } else {
+        power_key_task_start();                     // V2：AW9523B P1_7 轮询
     }
 
     power_init();
     imu_init();
+    if (ir_init() != 0) {
+        ESP_LOGW(TAG, "IR unavailable, continuing without infrared");
+    }
+    if (nfc_init() != 0) {
+        ESP_LOGW(TAG, "NFC unavailable, continuing without NFC");
+    }
 
     if (storage_init() != 0) {
         s_state = ST_FAULT;
@@ -282,8 +292,8 @@ void app_main(void)
     }
 
     uploader_init();
-    power_key_task_start();                        // 电源键轮询（20ms）
-    console_start();                               // USB 串口命令：wifi / host / prov / ota / info
+    console_start();                               // USB：wifi/host/prov/ota/ir/nfc/info
+    xTaskCreate(ui_task, "ui", 4096, NULL, 3, NULL); // 联网等待期间也响应电源键
     bool prov_mode = false;
     if (net_start() != 0) {
         ESP_LOGW(TAG, "no Wi-Fi config, starting SoftAP provisioning");
@@ -300,7 +310,6 @@ void app_main(void)
     ESP_LOGI(TAG, "ip=%s prov=%d state=%d free heap=%lu", net_ip(), (int)prov_mode,
              (int)s_state, (unsigned long)esp_get_free_heap_size());
 
-    xTaskCreate(ui_task,     "ui",     4096, NULL, 3, NULL);
     xTaskCreate(upload_task, "upload", 6144, NULL, 4, NULL);
     xTaskCreate(sensor_task, "sensor", 3072, NULL, 2, NULL);
 

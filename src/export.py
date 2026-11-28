@@ -31,7 +31,7 @@ def kicad(path):
     s.append('  (general (thickness 1.6) (legacy_teardrops no))')
     s.append('  (paper "A4")')
     s.append('  (title_block (title "Butler M35 Wearable Node") (date "2026-11-28") '
-             '(rev "V1.3") (company "Butler / HelloEveryboby") (comment 1 "35x35mm 4-layer ESP32-S3"))')
+             '(rev "V2.0") (company "Butler / HelloEveryboby") (comment 1 "35x35mm 4-layer ESP32-S3-WROOM-1-N16R8 + IR + PN532"))')
     s.append('  (layers')
     s.append('    (0 "F.Cu" signal)')
     s.append('    (1 "In1.Cu" power)')
@@ -121,12 +121,12 @@ def kicad(path):
     s.append('    (fill (thermal_gap 0.3) (thermal_bridge_width 0.3))')
     s.append('    (polygon (pts (xy 0.4 0.4) (xy 34.6 0.4) (xy 34.6 34.6) (xy 0.4 34.6)))')
     s.append('  )')
-    # 天线净空（左壁中部，A1 位置）：禁止铺铜，但允许射频走线/焊盘/过孔
+    # WROOM-1 集成天线左侧外伸：板内 3.5×18mm 区域四层禁止铜箔。
     for lay in ("In1.Cu", "In2.Cu", "F.Cu", "B.Cu"):
         s.append(f'  (zone (net 0) (net_name "") (layer "{lay}") (uuid "{uid()}") (hatch edge 0.508)')
-        s.append('    (keepout (tracks allowed) (vias allowed) (pads allowed) '
+        s.append('    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) '
                  '(copperpour not_allowed) (footprints allowed))')
-        s.append('    (polygon (pts (xy 0.5 24.0) (xy 8.8 24.0) (xy 8.8 18.0) (xy 0.5 18.0)))')
+        s.append('    (polygon (pts (xy 0.0 0.0) (xy 3.5 0.0) (xy 3.5 18.0) (xy 0.0 18.0)))')
         s.append('  )')
     s.append(')')
     open(path, "w", encoding="utf-8").write("\n".join(s))
@@ -136,7 +136,7 @@ def kicad(path):
 # ---------------------------------------------------------------- Gerber
 class Gerber:
     def __init__(self, name):
-        self.b = [f'G04 {name} - Butler M35 V1.3*',
+        self.b = [f'G04 {name} - Butler M35 V2.0*',
                   '%FSLAX46Y46*%', '%MOMM*%', '%LPD*%', 'G01*']
         self.aps = {}
         self.n = 9
@@ -257,7 +257,8 @@ def gerbers(outdir):
            "T1C0.150", "T2C0.100", "%", "G90", "G05"]
     holes = []
     for x, y, n in R["vias"]:
-        inbga = 22.0 < x < 33.2 and 15.2 < y < 26.8
+        bx0, by0, bx1, by1 = B.body_rect(B.M.C["U3"])
+        inbga = bx0 < x < bx1 and by0 < y < by1
         holes.append((2 if inbga else 1, x, y))
     for t in (1, 2):
         pts = [(x, y) for (tt, x, y) in holes if tt == t]

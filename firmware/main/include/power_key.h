@@ -7,7 +7,6 @@
 
 #define POWER_KEY_ENABLE      1        // 未装补丁电路就改成 0
 
-#define PIN_PWR_HOLD          GPIO_NUM_3   // 栅极经 10k 到 MCU；低=保持供电，高阻=断电
 #define POWER_KEY_MIN_MS      400          // <400 ms 不认（防误触，也防开机按太短）
 #define POWER_KEY_LONG_MS     1500         // ≥1500 ms 认长按 = AI 接收
 #define POWER_KEY_HOLD_BOOT_MS 1200        // 开机时按住超过这个时长，认为不是"点一下开机"

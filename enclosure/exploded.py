@@ -16,6 +16,7 @@ layers = [
     (parts["导光条"], 48.0),
     (parts["镜头压环"], 55.0),
     (parts["镜头玻璃"], 60.0),
+    (parts["红外窗口"], 65.0),
 ]
 assy = []
 for m, dz in layers:

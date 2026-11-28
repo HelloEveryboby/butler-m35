@@ -32,5 +32,8 @@ int ui_camera_power(bool on);
 bool ui_charging(void);
 bool ui_fuel_alert(void);
 
-/* V1.3：AW9523B INTN 中断是否触发过（读取即清） */
-bool ui_take_irq(void);
+/* V2 扩展器上的低速控制与输入 */
+int ui_emmc_reset_pulse(void);
+int ui_nfc_reset_pulse(void);
+int ui_nfc_irq_asserted(void);             // 1=低有效中断，0=空闲，-1=读取失败
+int ui_power_key_pressed(bool *pressed);   // I2C 失败时返回 -1，不改写输出

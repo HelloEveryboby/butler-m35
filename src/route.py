@@ -47,7 +47,7 @@ def mark_rect(L, x0, y0, x1, y1, val, tar):
         _apply(sub, np.ones(sub.shape, bool), val)
 
 
-# 禁区：板边 0.5mm（天线净空只约束铺铜，不拦走线，见 zones.py / export.py）
+# 禁区：板边 0.5mm；WROOM 天线区的额外四层禁走线约束见下方 ANT。
 for L in (0, 1):
     for tar in (occ, d15, d30, d10, BASE):
         mark_rect(L, -1, -1, 37, 0.5, -2, tar)
@@ -63,16 +63,18 @@ for p in PADS:
 NID = {n: i for i, n in enumerate(sorted(NETS))}
 PLANE = {"GND", "3V3"}
 
-# 天线净空：左壁中部 8.3×6 mm，只允许 RF 网络进入
+# WROOM-1 集成天线从左侧外伸；板内四层净空禁止所有新增走线。
 ANT = np.zeros((N, N), bool)
-_ai0, _ai1 = ix(0.5), ix(8.8)
-_aj0, _aj1 = ix(18.0), ix(24.0)
+_ai0, _ai1 = ix(0.0), ix(3.5)
+_aj0, _aj1 = ix(17.0), ix(35.0)
 ANT[_aj0:_aj1 + 1, _ai0:_ai1 + 1] = True
-RF_OK = {NID[n] for n in ("RF_50", "RF_50_M", "RF_ANT") if n in NID}
-WIDE = {"VBAT": 0.40, "VBUS": 0.40, "SW": 0.40, "SPK_P": 0.40, "SPK_N": 0.40,
-        "CC1": 0.30, "CC2": 0.30, "NTC": 0.25, "RF_50": 0.20, "RF_50_M": 0.20,
-        "RF_ANT": 0.20, "LED_R": 0.15, "LED_G": 0.15,
-        "LED_W1": 0.15, "LED_W2": 0.15, "LED_W3": 0.15, "PWR_KEY": 0.15}
+WIDE = {"VBAT": 0.50, "VBUS": 0.40, "VSYS": 0.60, "SW": 0.50,
+        "SPK_P": 0.40, "SPK_N": 0.40, "CC1": 0.30, "CC2": 0.30, "NTC": 0.25,
+        "IR_LED_A": 0.30, "IR_LED_K": 0.30, "IR_TX": 0.15, "IR_RX": 0.15,
+        "NFC_TX1": 0.20, "NFC_TX2": 0.20, "NFC_EMC1": 0.20, "NFC_EMC2": 0.20,
+        "NFC_M1": 0.20, "NFC_M2": 0.20, "NFC_ANT_P": 0.20, "NFC_ANT_N": 0.20,
+        "LED_R": 0.15, "LED_G": 0.15, "LED_W1": 0.15, "LED_W2": 0.15,
+        "LED_W3": 0.15, "PWR_KEY": 0.15}
 
 for p in PADS:
     if not p["net"]:
@@ -97,6 +99,7 @@ for p in PADS:
 
 DIRS = [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
         (1, 1, 1.4142), (1, -1, 1.4142), (-1, 1, 1.4142), (-1, -1, 1.4142)]
+FIXED_CU = occ.copy()               # 固定焊盘/板边；诊断拆线时也不得穿越异网焊盘
 VIA = 30.0
 
 SEGS = []
@@ -104,25 +107,54 @@ VIAS = []
 
 
 RELAX = [False]
+PHYS = [None]
+VIA_PHYS = [None]
+
+
+def physical_block(nid, w):
+    """按实际铜箔栅格膨胀新线半径，供最后档安全地放松设计间距。"""
+    src = (occ != -1) & (occ != nid)       # 含板边 -2，绝不含当前网络
+    out = np.zeros(src.shape, bool)
+    # occ 的占据栅格是方形；额外覆盖 1 个栅格，避免仅检查中心点造成边缘短路。
+    r = int(math.ceil((w / 2 + 1.0 * G) / G))
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            if dx * dx + dy * dy > r * r:
+                continue
+            tx0, tx1 = max(0, -dx), min(N, N - dx)
+            ty0, ty1 = max(0, -dy), min(N, N - dy)
+            sx0, sx1 = tx0 + dx, tx1 + dx
+            sy0, sy1 = ty0 + dy, ty1 + dy
+            out[:, ty0:ty1, tx0:tx1] |= src[:, sy0:sy1, sx0:sx1]
+    return out
 
 
 def passable(L, i, j, nid, wide):
-    if ANT[j, i] and nid not in RF_OK:
+    if ANT[j, i]:
         return False
+    if RELAX[0] >= 3:
+        # 仅用于诊断真实阻挡者：已有走线可记录穿越，固定异网焊盘绝不可穿越。
+        fixed = FIXED_CU[L, j, i]
+        return occ[L, j, i] != -2 and (fixed == -1 or fixed == nid)
+    if RELAX[0] >= 2:
+        # 最后一档只省略网络间距规则，仍按实际线宽避开全部异网铜箔。
+        return not PHYS[0][L, j, i]
     t = d30 if wide else (d10 if RELAX[0] else d15)
     v = t[L, j, i]
     if v == -2:
         return False
-    if v == -1 or v == nid:
-        return True
-    if v == -3 and RELAX[0] >= 2:
-        # 第三档只放松间距，绝不允许实际铜箔重叠/短路
-        o = occ[L, j, i]
-        return o == -1 or o == nid
-    return False
+    return v == -1 or v == nid
 
 
 def via_free(i, j, nid):
+    if RELAX[0] >= 3:
+        for L in (0, 1):
+            fixed = FIXED_CU[L, j, i]
+            if occ[L, j, i] == -2 or (fixed != -1 and fixed != nid):
+                return False
+        return True
+    if RELAX[0] >= 2:
+        return not VIA_PHYS[0][0, j, i] and not VIA_PHYS[0][1, j, i]
     for L in (0, 1):
         v = d30[L, j, i]
         if v != -1 and v != nid:
@@ -139,9 +171,9 @@ def pad_cells(p):
 
 
 def astar(nid, seeds, goals, wide):
-    gc = set(goals)
-    ti = sum(i for i, _ in goals) / len(goals)
-    tj = sum(j for _, j in goals) / len(goals)
+    gc = set(goals)                 # (层, i, j)：普通 SMD 焊盘必须回到 F.Cu
+    ti = sum(i for _, i, _ in goals) / len(goals)
+    tj = sum(j for _, _, j in goals) / len(goals)
     INF = 1e18
     d = [np.full((N, N), INF, np.float32), np.full((N, N), INF, np.float32)]
     pq = []
@@ -155,7 +187,7 @@ def astar(nid, seeds, goals, wide):
         f, L, i, j = heapq.heappop(pq)
         if f - hv(i, j, ti, tj) > d[L][j, i] + 1e-4:
             continue
-        if (i, j) in gc:
+        if (L, i, j) in gc:
             path = [(L, i, j)]
             k = (L, i, j)
             while k in parent:
@@ -169,6 +201,10 @@ def astar(nid, seeds, goals, wide):
             if not (0 <= ni < N and 0 <= nj < N) or not passable(L, ni, nj, nid, wide):
                 continue
             nd = g + c
+            if RELAX[0] >= 3:
+                owner = occ[L, nj, ni]
+                if owner != -1 and owner != nid:
+                    nd += 80.0
             if nd < d[L][nj, ni] - 1e-6:
                 d[L][nj, ni] = nd
                 parent[(L, ni, nj)] = (L, i, j)
@@ -176,6 +212,9 @@ def astar(nid, seeds, goals, wide):
         oL = 1 - L
         if passable(oL, i, j, nid, wide) and via_free(i, j, nid):
             nd = g + VIA
+            if RELAX[0] >= 3 and ((occ[0, j, i] != -1 and occ[0, j, i] != nid)
+                                  or (occ[1, j, i] != -1 and occ[1, j, i] != nid)):
+                nd += 80.0
             if nd < d[oL][j, i] - 1e-6:
                 d[oL][j, i] = nd
                 parent[(oL, i, j)] = (L, i, j)
@@ -196,16 +235,18 @@ def stamp(net, L, ax, ay, bx, by, w):
         x = ax + (bx - ax) * t
         y = ay + (by - ay) * t
         mark_disc(L, x, y, max(w / 2, 0.02), nid, occ)
+        mark_disc(L, x, y, w / 2 + 0.10, nid, d10)
         mark_disc(L, x, y, w / 2 + CLR, nid, d15)
-        mark_disc(L, x, y, w / 2 + 0.2, nid, d30)
+        mark_disc(L, x, y, w / 2 + 0.30, nid, d30)
 
 
 def add_via(net, x, y):
     nid = NID[net]
     for L in (0, 1):
-        mark_disc(L, x, y, 0.1, nid, occ)
+        mark_disc(L, x, y, 0.15, nid, occ)
+        mark_disc(L, x, y, 0.25, nid, d10)
         mark_disc(L, x, y, 0.25, nid, d15)
-        mark_disc(L, x, y, 0.40, nid, d30)
+        mark_disc(L, x, y, 0.50, nid, d30)
     VIAS.append((round(x, 3), round(y, 3), net))
 
 
@@ -252,18 +293,24 @@ def do_net(net, level=0):
     RELAX[0] = level
     w = WIDE.get(net, 0.10)
     nid = NID[net]
+    PHYS[0] = physical_block(nid, w) if level == 2 else None
+    VIA_PHYS[0] = physical_block(nid, 0.30) if level == 2 else None
     segs, vias = [], []
     extra = []
     seeds_of = {}
 
     def seeds_for(p):
         if p["ref"] in DENSE and p["net"] in SIGNAL:
-            # BGA 球居中打孔（盘中孔），从底层出发
+            # BGA 球居中打孔（盘中孔），从底层出发；已有异网铜箔时不得强制打孔。
             cx, cy = p["x"], p["y"]
-            c = (1, ix(cx), ix(cy))
-            if p["ref"] not in seeds_of.setdefault("via", []):
+            vi, vj = ix(cx), ix(cy)
+            if not via_free(vi, vj, nid):
+                return []
+            c = (1, vi, vj)
+            key = p["ref"] + p["n"]
+            if key not in seeds_of.setdefault("via", []):
                 extra.append((round(cx, 3), round(cy, 3)))
-                seeds_of["via"].append(p["ref"] + p["n"])
+                seeds_of["via"].append(key)
             return [c]
         return [(0, i, j) for (i, j) in pad_cells(p)]
 
@@ -277,9 +324,12 @@ def do_net(net, level=0):
         gcells = pad_cells(best)
         goals = [(0, i, j) for (i, j) in gcells]
         if best["ref"] in DENSE and best["net"] in SIGNAL:
+            vi, vj = ix(best["x"]), ix(best["y"])
+            if not via_free(vi, vj, nid):
+                return False, [], [], []
             extra.append((round(best["x"], 3), round(best["y"], 3)))
-            goals = [(1, ix(best["x"]), ix(best["y"]))]
-        path = astar(nid, seeds, set((i, j) for (_, i, j) in goals), w > 0.12)
+            goals = [(1, vi, vj)]
+        path = astar(nid, seeds, goals, w > 0.12)
         if not path:
             return False, [], [], []
         s_, v_ = emit(net, path, w)
@@ -294,19 +344,21 @@ SIGNAL = {n for n in NETS if n not in PLANE}
 PLANEHINT = {}
 
 
-ORDER = ["RF_50", "RF_50_M", "RF_ANT", "PWR_KEY", "VBAT", "EMMC_RST",
+ORDER = ["VSYS", "VBAT", "SW", "NTC", "PWR_GATE", "PWR_HOLD", "PWR_KEY", "EMMC_RST",
+         "NFC_ANT_P", "NFC_ANT_N", "NFC_M1", "NFC_M2", "NFC_EMC1", "NFC_EMC2",
+         "NFC_TX1", "NFC_TX2", "NFC_RX", "NFC_VMID", "NFC_XTAL_IN", "NFC_XTAL_OUT",
+         "PN532_RST", "PN532_IRQ", "SPK_N", "SPK_P",
          "LED_R", "LED_G", "LED_W1", "LED_W2", "LED_W3",
-         "I2C_SDA", "I2C_SCL", "VBUS", "SPK_P", "SPK_N", "USB_DP", "USB_DM",
+         "IR_TX", "IR_GATE", "IR_LED_A", "IR_LED_K", "IR_RX", "IR_RX_VCC",
+         "I2C_SDA", "I2C_SCL", "VBUS", "USB_DP", "USB_DM",
          "EMMC_CLK", "EMMC_CMD", "EMMC_D0", "EMMC_D1", "EMMC_D2", "EMMC_D3",
          "CAM_XCLK", "CAM_PCLK", "CAM_VSYNC", "CAM_HREF", "CAM_D0", "CAM_D1",
          "CAM_D2", "CAM_D3", "CAM_D4", "CAM_D5", "CAM_D6", "CAM_D7",
          "I2S_BCLK", "I2S_WS", "I2S_SD_IN", "I2S_SD_OUT",
-         "FLASH_CS", "FLASH_CLK", "FLASH_D0", "FLASH_D1", "FLASH_D2", "FLASH_D3",
-         "XTAL_IN", "XTAL_OUT", "USB_DP_S", "USB_DM_S", "CHIP_PU", "BOOT_BTN",
-         "KEY1", "KEY2", "SW", "VOS", "ISET", "ILIM", "NTC",
-         "CHG_STAT", "FUEL_ALRT", "IOX_INT", "IMU_INT1", "IMU_INT2",
-         "CC1", "CC2", "UART_TX", "UART_RX",
-         "CAM_PWDN", "CAM_RST", "EMMC_DS"]
+         "USB_DP_S", "USB_DM_S", "CHIP_PU", "BOOT_BTN",
+         "KEY1", "KEY2", "VOS", "ISET", "ILIM", "BUCK_SS",
+         "CHG_STAT", "FUEL_ALRT", "IMU_INT1", "IMU_INT2", "CC1", "CC2",
+         "CAM_PWDN", "CAM_RST", "EMMC_DS", "NFC_DVDD", "NFC_SVDD"]
 
 if __name__ == "__main__":
     t0 = time.time()

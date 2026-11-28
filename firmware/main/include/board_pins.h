@@ -38,19 +38,17 @@
 #define PIN_EMMC_D1        GPIO_NUM_4
 #define PIN_EMMC_D2        GPIO_NUM_12
 #define PIN_EMMC_D3        GPIO_NUM_13
-#define PIN_EMMC_RST       GPIO_NUM_34    // V1.3：eMMC 复位（低有效，R36 100k 上拉）
+// V2：eMMC RST 走 AW9523B P1_3，避开 Octal PSRAM 的 IO33～IO37
 
-/* ---------------- V1.3：中断与电源键检测 ---------------- */
+/* ---------------- 中断、自锁与红外 ---------------- */
 #define PIN_IMU_INT1       GPIO_NUM_1     // LIS2DW12 INT1，数据就绪/唤醒
-#define PIN_IMU_INT2       GPIO_NUM_36    // LIS2DW12 INT2，敲击/自由落体
-#define PIN_IOX_INT        GPIO_NUM_33    // AW9523B INTN，开漏，内部上拉
-#define PIN_PWR_KEY        GPIO_NUM_35    // 电源键按下检测（与 P-MOS 栅极同一节点，低有效）
+#define PIN_PWR_HOLD       GPIO_NUM_3     // P-MOS 自锁，低=保持供电
+#define PIN_IR_TX          GPIO_NUM_43    // V2：原调试 UART 改作 RMT 红外收发
+#define PIN_IR_RX          GPIO_NUM_44
 
-/* ---------------- USB / 串口 / 启动 ---------------- */
+/* ---------------- USB / 启动 ---------------- */
 #define PIN_USB_DM         GPIO_NUM_19
 #define PIN_USB_DP         GPIO_NUM_20
-#define PIN_UART_TX        GPIO_NUM_43
-#define PIN_UART_RX        GPIO_NUM_44
 #define PIN_BOOT           GPIO_NUM_0
 #define PIN_EN             (-1)           // EN 是芯片使能脚，不是 GPIO；由 R19 上拉
 
@@ -79,12 +77,18 @@
 #define AW_P0_CHG_STAT     (1u << 6)      // BQ25100 PG，低=充电中
 #define AW_P0_FUEL_ALRT    (1u << 7)      // MAX17048 ALRT，低=报警
 
-/* V1.3：P1 三路白光灯带（P1_0..P1_2，灌电流点亮） */
+/* V2：P1_0..2 灯带，P1_3/5 复位输出，P1_4/6/7 输入 */
 #define AW_P1_LED_W1       (1u << 0)
 #define AW_P1_LED_W2       (1u << 1)
 #define AW_P1_LED_W3       (1u << 2)
+#define AW_P1_EMMC_RST     (1u << 3)
+#define AW_P1_IMU_INT2     (1u << 4)
+#define AW_P1_NFC_RST      (1u << 5)
+#define AW_P1_NFC_IRQ      (1u << 6)
+#define AW_P1_PWR_KEY      (1u << 7)
 
 /* ---------------- 其它器件地址 ---------------- */
 #define MAX17048_ADDR      0x6D           // 7bit，ADDR 悬空取 0x6D
 #define LIS2DW12_ADDR      0x19           // SAD 高 → 0x19
 #define OV2640_ADDR        0x30           // SCCB 7bit
+#define PN532_ADDR         0x24           // I2C 7bit

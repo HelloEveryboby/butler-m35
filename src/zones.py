@@ -60,8 +60,8 @@ def zone(net, extra_cut=(), bcu=False):
     return dict(ext=ext, holes=holes)
 
 
-# 天线净空：A1 在左壁中部，四层均不允许铺铜
-ANT = box(0.5, 18.0, 8.8, 24.0)
+# WROOM-1 天线左侧外伸；板内留 3.5×18mm 四层禁铜区。
+ANT = box(0.0, 17.0, 3.5, 35.0)
 
 if __name__ == "__main__":
     r1 = zone("GND", [ANT])

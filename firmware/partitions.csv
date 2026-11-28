@@ -1,4 +1,4 @@
-# Butler M35 16MB flash 分区（V1.3：A/B 双 app 分区支持 OTA）
+# Butler M35 16MB flash 分区（V2：A/B OTA + 128KiB 控制数据）
 # Name,     Type, SubType, Offset,   Size,     Flags
 nvs,        data, nvs,     0x9000,   0x6000,
 otadata,    data, ota,     0xf000,   0x2000,
@@ -6,4 +6,5 @@ phy_init,   data, phy,     0x11000,  0x1000,
 ota_0,      app,  ota_0,   0x12000,  0x1C0000,
 ota_1,      app,  ota_1,   0x1D2000, 0x1C0000,
 coredump,   data, coredump,0x392000, 0x10000,
-storage,    data, fat,     0x3A2000, 0xC5E000,
+ctrl,       data, nvs,     0x3A2000, 0x20000,
+storage,    data, fat,     0x3C2000, 0xC3E000,

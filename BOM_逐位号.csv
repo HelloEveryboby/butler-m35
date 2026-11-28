@@ -1,7 +1,5 @@
 ﻿位号,型号/规格,封装,面,焊盘数,说明
-U1,ESP32-S3R8,QFN-56 7x7,top,57,双核 LX7 240MHz / 8MB PSRAM / Wi-Fi+BLE5
-U2,W25Q128JVUXIQ,USON-8 4x3,top,8,16MB QSPI Flash
-Y1,40MHz,3225,top,4,40MHz ±10ppm 8pF
+U1,ESP32-S3-WROOM-1-N16R8,ESP32-S3-WROOM-1,top,41,官方模组：16MB QIO Flash + 8MB Octal PSRAM，集成 2.4GHz 天线
 U3,KLMBG1REWF-B04P,BGA-153 11.5x13,top,144,32GB eMMC5.1
 J1,FH12-24S-0.5SH,FPC-24P 0.5mm,top,26,OV2640 模组排线
 U4,ICS-43434,LGA 3.5x2.65,top,8,I2S 24bit 数字麦克风
@@ -9,19 +7,18 @@ U5,MAX98357AETE+T,TQFN-16 3x3,top,17,I2S 3.2W 数字功放
 U6,AW9523B,QFN-24 4x4,top,25,16 路 PWM/GPIO，I2C
 U7,LIS2DW12,LGA-12 2x2,top,8,3 轴加速度计 1.6µA
 U8,BQ25100,WCSP-9 1.6x2.1,top,9,500mA 线性充电，带 NTC
-U10,TPS62840,SOT-563,top,6,3.3V/750mA 同步降压
+U10,TPS62132RGTR,VQFN-16 3x3,top,17,固定 3.3V/3A 同步 Buck，满足 Wi-Fi+eMMC+NFC+IR 并发
 U9,MAX17048,TDFN-8 2x2,top,8,I2C 电量计
 U11,USBLC6-2SC6,SOT-23-6,top,6,USB D± ESD
 J2,USB-C 16P,USB-C 母座,top,18,充电 + USB2.0 + 烧录
 J3,JST-SH 1.25 2P,SMD 4.2x2.8,top,4,电池座，带 NTC
 SW1,TACT-SIDE 3.5x2.7,TACT-SIDE 3.5x2.7,top,2,主按键（右侧按，贴右壁）
-SW2,TACT-SIDE 3.5x2.7,TACT-SIDE 3.5x2.7,top,2,电源键（右侧按，接 P-MOS 自锁 + IO35 检测）
+SW2,TACT-SIDE 3.5x2.7,TACT-SIDE 3.5x2.7,top,2,电源键（P-MOS 自锁 + AW9523B P1_7 外部上拉检测）
 D1,双色 LED 0402,0402-4P,top,4,红/绿 状态灯（灯带中段）
 D2,白光 LED 0402,0402,top,2,灯带白光 LED（AW9523B P1 恒流下沉）
 D3,白光 LED 0402,0402,top,2,灯带白光 LED（AW9523B P1 恒流下沉）
 D4,白光 LED 0402,0402,top,2,灯带白光 LED（AW9523B P1 恒流下沉）
-A1,2450AT18A100,芯片天线 3.2x1.6,top,2,2.4GHz 天线（V1.3 移到左壁中部，靠近 U1 射频脚）
-L1,2.2uH,0806,top,2,功率电感
+L1,XFL4020-222MEB,4x4 功率电感,top,2,2.2uH/3.8A 屏蔽功率电感
 SPK,8Ω/1W,PAD 2P,top,2,扬声器焊盘
 R1,4.7k,0402,top,2,
 R2,4.7k,0402,top,2,
@@ -45,7 +42,7 @@ R19,10k,0402,top,2,
 C1,1uF,0402,top,2,
 C2,1uF,0402,top,2,
 C3,22uF,0402,top,2,
-C4,10uF,0402,top,2,
+C4,22uF,0402,top,2,
 C5,100nF,0402,top,2,
 C6,100nF,0402,top,2,
 C7,100nF,0402,top,2,
@@ -64,10 +61,6 @@ C19,1uF,0402,top,2,
 C20,100nF,0402,top,2,
 C21,1uF,0402,top,2,
 C22,100nF,0402,top,2,
-C23,10pF,0402,top,2,
-C24,1.5pF,0402,top,2,
-L2,3.9nH,0402,top,2,π 匹配
-R20,0R,0402,top,2,
 TP1,TP,TP 1.0,top,1,测试点
 TP2,TP,TP 1.0,top,1,测试点
 TP3,TP,TP 1.0,top,1,测试点
@@ -78,6 +71,48 @@ D5,开关二极管 0402,0402,top,2,电源键隔离二极管（阳极栅极 / 阴
 R32,10k,0402,top,2,
 R36,100k,0402,top,2,
 R37,100k,0402,top,2,
-C25,1uF,0402,top,2,
+C25,10uF,0402,top,2,
 C26,1uF,0402,top,2,
-TP5,TP,TP 1.0,top,1,BOOT 测试点（IO0，移出射频净空）
+TP5,TP,TP 1.0,top,1,BOOT 测试点（IO0，位于模组净空外）
+U12,PN5321A3HN/C106,HVQFN-40 6x6,top,41,NFC 控制器，I2C=IO8/IO9，7-bit 地址 0x24
+Y2,27.12MHz ±10ppm,3225,top,4,PN532 27.12MHz 晶振
+C23,22pF C0G,0402,top,2,
+C24,22pF C0G,0402,top,2,
+L3,560nH,0402,top,2,PN532 13.56MHz EMC 低通电感
+L4,560nH,0402,top,2,PN532 13.56MHz EMC 低通电感
+C29,220pF C0G,0402,top,2,
+C30,220pF C0G,0402,top,2,
+C31,68pF VNA初值,0402,top,2,
+C32,68pF VNA初值,0402,top,2,
+C33,27pF VNA初值,0402,top,2,
+C34,27pF VNA初值,0402,top,2,
+R47,2.2R VNA初值,0402,top,2,
+R48,2.2R VNA初值,0402,top,2,
+J4,NFC-FPC 28x28+铁氧体,FPC-4P 1.0mm,top,4,外接约 28×28mm FPC 线圈及 0.1mm 铁氧体；匹配值须整机 VNA 调谐
+C28,1nF C0G,0402,top,2,
+R45,1k,0402,top,2,
+R46,2.7k,0402,top,2,
+C27,100nF,0402,top,2,
+C35,4.7uF,0402,top,2,
+C36,100nF,0402,top,2,
+C37,100nF,0402,top,2,
+C38,4.7uF,0402,top,2,
+C39,100nF,0402,top,2,
+C40,100nF,0402,top,2,
+C41,100nF,0402,top,2,
+C46,4.7uF,0402,top,2,
+C47,100nF,0402,top,2,
+R38,100k,0402,top,2,
+R39,10k,0402,top,2,
+D6,VSMY1850 940nm,0805,top,2,940nm 红外发射管，峰值约 100mA
+Q2,AO3400A,SOT-23,top,3,IR LED N-MOS 低边驱动
+R40,100R,0402,top,2,
+R41,100k,0402,top,2,
+R42,30R 0.5W,1206,top,2,按 4.35V 最高电池、Vf≈1.35V 设计，限制 IR 峰值约 100mA
+U13,TSOP75338WTR,SMD IR 5x4,top,3,3.3V、38kHz 解调接收头，顶视 SMD
+R43,100R,0402,top,2,
+R44,10k,0402,top,2,
+C42,4.7uF,0402,top,2,
+C43,100nF,0402,top,2,
+C44,3.3nF,0402,top,2,
+C45,100nF,0402,top,2,

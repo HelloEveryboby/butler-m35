@@ -81,7 +81,7 @@ def draw_silk(d, color, refs=True, fsize=0.7, all_refs=False):
             tx = p0[0]
             ty = p1[1] + int(0.07 * PPM)
             d.text((tx, ty), c["ref"], fill=color, font=font(fsize))
-    d.text(T(1.3, 34.3), "BUTLER M35  V1.3", fill=color, font=font(1.05))
+    d.text(T(1.3, 34.3), "BUTLER M35  V2.0", fill=color, font=font(1.05))
     d.text(T(1.3, 0.95), "35.00 x 35.00  R1.5  4L 1.6mm  ENIG", fill=color, font=font(0.68))
 
 

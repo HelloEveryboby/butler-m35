@@ -26,7 +26,7 @@ OFF = BOARD / 2.0           # 板坐标 -> 外壳坐标（板中心 = 原点）
 
 # 封装 -> (宽, 高, 厚, 颜色)  单位 mm
 PKG = {
- "QFN-56 7x7": (7.0, 7.0, 0.9, 0.10),
+ "ESP32-S3-WROOM-1": (18.0, 25.5, 3.1, 0.10),
  "USON-8 4x3": (4.0, 3.0, 0.8, 0.10),
  "3225": (3.2, 2.5, 0.8, 0.55),
  "BGA-153 11.5x13": (11.5, 13.0, 1.0, 0.10),
@@ -36,15 +36,19 @@ PKG = {
  "QFN-24 4x4": (4.0, 4.0, 0.8, 0.10),
  "LGA-12 2x2": (2.0, 2.0, 0.7, 0.10),
  "WCSP-9 1.6x2.1": (1.6, 2.1, 0.6, 0.10),
- "SOT-563": (1.6, 1.2, 0.6, 0.10),
+ "VQFN-16 3x3": (3.0, 3.0, 1.0, 0.10),
+ "HVQFN-40 6x6": (6.0, 6.0, 0.85, 0.10),
+ "FPC-4P 1.0mm": (6.0, 3.0, 1.0, 0.78),
+ "SMD IR 5x4": (5.0, 4.0, 2.0, 0.35),
  "TDFN-8 2x2": (2.0, 2.0, 0.7, 0.10),
  "SOT-23-6": (2.9, 1.6, 1.0, 0.10),
  "USB-C 母座": (8.9, 7.4, 3.3, 0.80),
  "SMD 4.2x2.8": (4.2, 2.8, 4.2, 0.80),
  "SMD": (2.9, 1.9, 0.55, 0.30),
  "0402-4P": (1.0, 1.0, 0.5, 0.85),
- "芯片天线 3.2x1.6": (3.2, 1.6, 0.8, 0.62),
- "0806": (2.0, 1.6, 1.0, 0.30),
+ "4x4 功率电感": (4.0, 4.0, 2.1, 0.30),
+ "0805": (2.0, 1.25, 0.8, 0.30),
+ "1206": (3.2, 1.6, 0.6, 0.30),
  "0402": (1.0, 0.5, 0.4, 0.58),
  "PAD 2P": (4.0, 2.0, 0.2, 0.20),
  "TP 1.0": (1.0, 1.0, 0.1, 0.80),
@@ -122,7 +126,7 @@ def layout2d(comps):
                 fc="#ff8c00", ec="#ff8c00", lw=0.8, alpha=0.25))
     ax.add_patch(patches.Circle((14.8, -4.1), 0.7, fc="#00a0ff", ec="#00a0ff", lw=0.8, alpha=0.7))
     ax.plot([-11, 11], [-7.3, -7.3], lw=6, color="#ff9d3c", alpha=0.35, solid_capstyle="round")
-    for lx in (-8.5, -2.5, 3.5, 9.5):                      # V1.3：3 白 + 1 双色
+    for lx in (-8.5, 1.5, 3.5, 9.5):                       # V2：3 白 + 1 双色，与 CPL 对位
         ax.add_patch(patches.Circle((lx, -7.3), 0.55, fc="#ffd08a", ec="#c26a00", lw=0.4, alpha=0.9))
     ax.add_patch(patches.Rectangle((-0.6 - 4.7, -21.2), 9.4, 3.8, fc="#7a828b", ec="none", alpha=0.5))
     for yy in (5.9, 2.5):
@@ -144,10 +148,21 @@ def layout2d(comps):
     ax.annotate("侧按键 ×2 → SW1/SW2（右壁）", xy=(20.2, 4.2), xytext=(11, 12.5),
                 fontsize=6, fontproperties=fp, color="#4a5057",
                 arrowprops=dict(arrowstyle="-", lw=0.5, color="#4a5057"))
-    # V1.3：天线移到左壁中部，紧邻 U1 射频脚，远离镜头开孔
-    ax.annotate("V1.3：A1 天线移到左壁中部\n净空 8.3×6 mm，靠近 U1 射频脚",
-                xy=(-13.0, 3.5), xytext=(-19.5, 15.0), fontsize=5.6, fontproperties=fp,
+    # V2：WROOM 集成天线左侧外伸，原分立天线/匹配已删除。
+    ax.annotate("V2：WROOM 天线左侧外伸\n板内 3.5×18 mm 四层禁铜",
+                xy=(-17.0, 9.0), xytext=(-22.0, 19.0), fontsize=5.6, fontproperties=fp,
                 color="#2f7d4f", arrowprops=dict(arrowstyle="-", lw=0.5, color="#2f7d4f"))
+    ax.add_patch(patches.FancyBboxPatch((C.IR_WINDOW[0]-4.8, C.IR_WINDOW[1]-4.2), 9.6, 8.4,
+                boxstyle="round,pad=0,rounding_size=0.9", fc="#7d2635", ec="#7d2635", alpha=0.25))
+    ax.add_patch(patches.FancyBboxPatch((-C.NFC_FPC_SIZE/2, -C.NFC_FPC_SIZE/2),
+                C.NFC_FPC_SIZE, C.NFC_FPC_SIZE, boxstyle="round,pad=0,rounding_size=2",
+                fc="none", ec="#7b4ba0", lw=0.8, ls=":"))
+    ax.annotate("IR 收发窗口（内隔离）", xy=C.IR_WINDOW, xytext=(2, 22),
+                fontsize=5.6, fontproperties=fp, color="#7d2635",
+                arrowprops=dict(arrowstyle="-", lw=0.5, color="#7d2635"))
+    ax.annotate("背面 28×28 FPC + 铁氧体", xy=(0, -14), xytext=(-8, -20),
+                fontsize=5.6, fontproperties=fp, color="#7b4ba0",
+                arrowprops=dict(arrowstyle="-", lw=0.5, color="#7b4ba0"))
 
     ax.text(0, 18.6, "Butler M35 · 元器件布局与外壳对位（俯视，1:1）", ha="center",
             fontsize=9, fontproperties=fp, color="#1a1d21")

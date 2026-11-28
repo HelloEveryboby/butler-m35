@@ -92,6 +92,13 @@ def front(ax, ox, oy):
     ax.plot([ox + x for x in xs], [oy + y for y in ys], color="#c98b2e", lw=1.6)
     ax.plot([ox + x for x in xs], [oy + y for y in ys], color="#f0c47a", lw=0.8)
 
+    # 940nm 收发窗口（一片 IR-PMMA 盖板 + 内部黑色隔离筒）
+    ax.add_patch(patches.FancyBboxPatch((ox + C.IR_WINDOW[0] - 4.8, oy + C.IR_WINDOW[1] - 4.2),
+                                        9.6, 8.4, boxstyle="round,pad=0,rounding_size=0.9",
+                                        fc="#c9a2aa", ec=INK, lw=0.5))
+    ax.add_patch(patches.Circle((ox + C.IR_TX[0], oy + C.IR_TX[1]), 1.6, fc="#4d2730", ec=INK, lw=0.4))
+    ax.add_patch(patches.Circle((ox + C.IR_RX[0], oy + C.IR_RX[1]), 2.3, fc="#4d2730", ec=INK, lw=0.4))
+
     # 尺寸
     dim_h(ax, ox - C.OUT / 2, ox + C.OUT / 2, oy - C.OUT / 2 - 4, f"{C.OUT:.1f}")
     dim_v(ax, oy - C.OUT / 2, oy + C.OUT / 2, ox - C.OUT / 2 - 4, f"{C.OUT:.1f}")
@@ -101,6 +108,8 @@ def front(ax, ox, oy):
     leader(ax, ox + C.MIC[0], oy + C.MIC[1], ox + 6.5, oy + 5.0, "麦克风孔 Ø1.4（对准 U4）")
     leader(ax, ox + C.LED[0] + 4, oy + C.LED[1], ox + 7.0, oy - 13.0,
            f"导光灯带 {C.STRIP_LEN:.0f}×1.7（R 0.85 起伏）")
+    leader(ax, ox + C.IR_WINDOW[0], oy + C.IR_WINDOW[1], ox + 3.0, oy + 21.0,
+           "IR 窗片 9.6×8.4；TX/RX 内隔离")
     leader(ax, ox - 1.5, oy + 23.4, ox - 13.0, oy + 26.3, "挂绳环，孔 Ø2.9")
 
 
@@ -176,6 +185,8 @@ def table(ax, ox, oy):
         ("导光条", "PMMA 透明 + 末端喷砂", "波浪 22×1.7，连续耦合条覆盖 4 颗 LED"),
         ("镜头压环", "铝阳极银", "Ø12.1，沉槽 0.9"),
         ("镜头玻璃", "AR 镀膜玻璃", "Ø9.6×0.4"),
+        ("红外窗口", "940nm 高透 IR-PMMA", "9.6×8.4×0.4；内部黑色隔光"),
+        ("NFC FPC + 铁氧体", "28×28 线圈 + 0.1 隔磁片", "背面 29×29×0.35 浅槽，底部进线"),
     ]
     ax.text(ox, oy, "零件与工艺", fontsize=4.6, fontproperties=fp, color=INK, va="top")
     y = oy - 5
@@ -241,9 +252,10 @@ def main() -> None:
         "3  镜头模组固定在镜头座内（内顶向下 1.6 的环），FPC 折向板顶 J1，留 3 mm 弯折半径。",
         "4  麦克风孔正对 U4，孔深 1.0、锥角 45°，壳体与麦之间加 0.5 密封圈防啸叫。",
         "5  三颗白光 LED + 一颗双色灯共用一条连续耦合条（宽 1.8），条体末端喷砂出光。",
-        "6  侧按键在右壁（与 SW1/SW2 对齐），侧按开关直接受力，行程 0.25 mm；左侧壁留空给天线。",
-        "7  USB-C 口 9.4×3.8，内壁导槽 4.4 深，插头缩进约 2 mm；口跨分模面，上下壳都要开。",
-        "8  挂绳环与上壳一体，10×5.6 薄片、孔 Ø2.9，浸水要求时改用 TPU 二次注塑。",
+        "6  侧按键在右壁并与 SW1/SW2 对齐；WROOM 天线从左侧外伸，壳体内壁薄壁避位且不设金属装饰。",
+        "7  USB-C 口 9.4×3.8，内壁导槽 4.4 深；940nm 收发采用独立通光孔、公共 IR 窗片与内部隔离筒。",
+        "8  NFC 28×28 FPC 与 0.1 铁氧体贴在背面 29×29×0.35 浅槽，FPC 从底部进线；匹配须整机 VNA 调谐。",
+        "9  挂绳环与上壳一体，10×5.6 薄片、孔 Ø2.9，浸水要求时改用 TPU 二次注塑。",
     ]
     y = 84
     for i, line in enumerate(notes):

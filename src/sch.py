@@ -12,7 +12,7 @@ LIB = "Butler_M35"
 PITCH = 2.54
 PLEN = 3.81
 WIRE = 2.54
-POWER_NETS = {"GND", "3V3", "VBAT", "VBUS"}
+POWER_NETS = {"GND", "3V3", "VBAT", "VBUS", "VSYS"}
 
 
 def uid(seed):
@@ -178,10 +178,12 @@ def schematic(path):
     s.append(f'  (paper "{paper[0]}")')
     s.append('  (title_block')
     s.append(f'    (title {q("Butler M35 可穿戴节点 · 35×35 主板")})')
-    s.append('    (date "2026-11-28") (rev "V1.3")')
+    s.append('    (date "2026-11-28") (rev "V2.0")')
     s.append(f'    (company {q("Butler / HelloEveryboby")})')
-    s.append(f'    (comment 1 {q("ESP32-S3R8 + 16MB QSPI + 32GB eMMC + USB-C 充电 + 麦克风/喇叭/摄像头 FPC")})')
-    s.append(f'    (comment 2 {q(f"网络连接以标签形式给出，与 PCB 网表一一对应：{n_net} 网络 / {n_pad} 焊盘")})')
+    s.append(f'    (comment 1 {q("ESP32-S3-WROOM-1-N16R8（16MB QIO Flash + 8MB Octal PSRAM）+ 32GB eMMC + USB-C + 音频/摄像头")})')
+    s.append(f'    (comment 2 {q("IR_TX=IO43 / IR_RX=IO44；PN532 共享 IO8/IO9，7-bit 地址 0x24；USB Serial/JTAG 烧录和控制台")})')
+    s.append(f'    (comment 3 {q("IO33～37 不外用；IOX_INT 不接 MCU；NFC C1/C2/RQ 为整机 VNA 调谐初值，非量产值")})')
+    s.append(f'    (comment 4 {q(f"网络连接以标签形式给出，与 PCB 网表一一对应：{n_net} 网络 / {n_pad} 焊盘")})')
     s.append('  )')
     s.append('  (lib_symbols')
     for sp in specs:
@@ -296,24 +298,39 @@ FUNC = {
     "USB_DM": "USB D−（MCU 侧）", "USB_DP": "USB D+（MCU 侧）",
     "USB_DM_S": "USB D−（插座侧，经 ESD）", "USB_DP_S": "USB D+（插座侧，经 ESD）",
     "CC1": "USB-C CC1 配置", "CC2": "USB-C CC2 配置",
-    "UART_TX": "调试串口 TX", "UART_RX": "调试串口 RX",
-    "I2C_SDA": "I²C 数据（IOX / 电量计 / IMU）", "I2C_SCL": "I²C 时钟",
+    "IR_TX": "940nm 红外发射 RMT 输出（IO43，38kHz 载波）",
+    "IR_RX": "38kHz 解调红外接收输入（IO44）",
+    "IR_GATE": "AO3400A 栅极（100Ω 串联 + 100kΩ 下拉）",
+    "IR_LED_A": "红外 LED 阳极，经 30Ω/0.5W 限流至 VBAT",
+    "IR_LED_K": "红外 LED 阴极 / AO3400A 漏极",
+    "IR_RX_VCC": "接收头 3.3V RC 滤波电源（100Ω + 4.7µF/100nF）",
+    "I2C_SDA": "I²C 数据（IOX / 电量计 / IMU / PN532 0x24）", "I2C_SCL": "I²C 时钟（IO9，PN532 共享）",
     "I2S_BCLK": "I²S 位时钟", "I2S_WS": "I²S 声道选择（WS）",
     "I2S_SD_IN": "I²S 麦克风数据输入", "I2S_SD_OUT": "I²S 功放数据输出",
     "CAM_XCLK": "摄像头主时钟", "CAM_PCLK": "摄像头像素时钟", "CAM_HREF": "摄像头行同步",
     "CAM_VSYNC": "摄像头场同步", "CAM_PWDN": "摄像头掉电控制", "CAM_RST": "摄像头复位",
     "EMMC_CLK": "eMMC 时钟", "EMMC_CMD": "eMMC 命令", "EMMC_DS": "eMMC 数据选通",
-    "EMMC_RST": "eMMC 复位", "FLASH_CS": "QSPI 片选", "FLASH_CLK": "QSPI 时钟",
-    "XTAL_IN": "40MHz 晶振输入", "XTAL_OUT": "40MHz 晶振输出",
-    "RF_50": "射频 50Ω（π 匹配入口）", "RF_50_M": "匹配网络中间节点", "RF_ANT": "天线馈点",
+    "EMMC_RST": "eMMC 复位（AW9523B P1_3，100kΩ 上拉）",
+    "NFC_TX1": "PN532 TX1 至 EMC 低通", "NFC_TX2": "PN532 TX2 至 EMC 低通",
+    "NFC_EMC1": "NFC EMC/匹配支路 1", "NFC_EMC2": "NFC EMC/匹配支路 2",
+    "NFC_M1": "NFC 匹配/阻尼节点 1（整机 VNA 调谐）", "NFC_M2": "NFC 匹配/阻尼节点 2（整机 VNA 调谐）",
+    "NFC_ANT_P": "外接 FPC 线圈馈点 1", "NFC_ANT_N": "外接 FPC 线圈馈点 2",
+    "NFC_RX": "PN532 接收输入偏置网络", "NFC_VMID": "PN532 VMID 基准（100nF 去耦）",
+    "NFC_DVDD": "PN532 内部 DVDD 稳压输出，仅接去耦", "NFC_SVDD": "PN532 Secure IC 电源输出，仅接去耦",
+    "NFC_XTAL_IN": "PN532 27.12MHz 晶振输入", "NFC_XTAL_OUT": "PN532 27.12MHz 晶振输出",
+    "PN532_RST": "PN532 复位（AW9523B P1_5，100kΩ 上拉）",
+    "PN532_IRQ": "PN532 中断输入（AW9523B P1_6，10kΩ 上拉，轮询）",
     "SPK_P": "喇叭 +", "SPK_N": "喇叭 −", "MIC_P": "麦克风 +", "MIC_N": "麦克风 −",
-    "CHG_STAT": "充电状态指示", "FUEL_ALRT": "电量计中断", "IMU_INT1": "IMU 中断 1",
-    "IMU_INT2": "IMU 中断 2", "IOX_INT": "IO 扩展中断", "NTC": "电池温度检测",
-    "ILIM": "充电限流设定", "ISET": "电量计电流检测", "VOS": "电量计采样", "SW": "降压开关节点",
+    "CHG_STAT": "充电状态指示", "FUEL_ALRT": "电量计中断", "IMU_INT1": "IMU 中断 1（IO1）",
+    "IMU_INT2": "IMU 中断 2（AW9523B P1_4 输入）", "NTC": "电池温度检测",
+    "ILIM": "充电限流设定", "ISET": "充电电流设定", "VOS": "Buck 输出电压检测",
+    "SW": "3A Buck 开关节点", "VSYS": "电源键自锁后的电池电源 / Buck 输入",
+    "BUCK_SS": "TPS62132 软启动定时电容",
     "LED_R": "红色 LED", "LED_G": "绿色 LED",
     "LED_W1": "灯带白光 LED 1（AW9523B 恒流）", "LED_W2": "灯带白光 LED 2",
     "LED_W3": "灯带白光 LED 3",
-    "PWR_KEY": "电源键检测 / P-MOS 栅极",
+    "PWR_KEY": "电源键检测（AW9523B P1_7，100kΩ 外部上拉）/ P-MOS 隔离控制",
+    "PWR_HOLD": "电源自锁保持（IO3）", "PWR_GATE": "电源 P-MOS 栅极",
 }
 for i in range(8):
     FUNC[f"CAM_D{i}"] = f"摄像头 DVP 数据 D{i}"

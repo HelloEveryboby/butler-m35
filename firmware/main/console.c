@@ -1,5 +1,7 @@
 #include "console.h"
 #include "app_config.h"
+#include "ir.h"
+#include "nfc.h"
 #include "ota.h"
 #include "provision.h"
 
@@ -104,6 +106,64 @@ static int cmd_prov(int argc, char **argv)
     return 0;
 }
 
+static int cmd_ir(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "list") == 0) return ir_list();
+    if (argc == 3 && strcmp(argv[1], "learn") == 0) {
+        return ir_learn(argv[2]) == 0 ? 0 : 1;
+    }
+    if (argc == 3 && strcmp(argv[1], "send") == 0) {
+        if (ir_send(argv[2]) == 0) return 0;
+        printf("用法: ir learn/send/delete <名称>，名称限 15 位字母数字/_/-\n");
+        return 1;
+    }
+    if (argc == 3 && strcmp(argv[1], "delete") == 0) {
+        if (ir_delete(argv[2]) == 0) {
+            printf("已删除: %s\n", argv[2]);
+            return 0;
+        }
+        printf("删除失败或记录不存在: %s\n", argv[2]);
+        return 1;
+    }
+    printf("用法: ir learn <名称> | ir send <名称> | ir list | ir delete <名称>\n");
+    return 1;
+}
+
+static int cmd_nfc(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "read") == 0) return nfc_read() == 0 ? 0 : 1;
+    if (argc == 2 && strcmp(argv[1], "prov") == 0) {
+        if (nfc_provision() == 0) return 0;
+        printf("NFC 忙、PN532 不可用或配网启动失败\n");
+        return 1;
+    }
+    if (argc == 2 && strcmp(argv[1], "stop") == 0) {
+        nfc_stop();
+        printf("NFC 操作已停止\n");
+        return 0;
+    }
+    if (argc >= 4 && strcmp(argv[1], "write") == 0 &&
+        (strcmp(argv[2], "text") == 0 || strcmp(argv[2], "uri") == 0)) {
+        char value[224];
+        size_t used = 0;
+        value[0] = '\0';
+        for (int i = 3; i < argc; i++) {
+            size_t len = strlen(argv[i]);
+            if (used + len + (i > 3 ? 1u : 0u) >= sizeof(value)) {
+                printf("NDEF 内容过长\n");
+                return 1;
+            }
+            if (i > 3) value[used++] = ' ';
+            memcpy(value + used, argv[i], len);
+            used += len;
+            value[used] = '\0';
+        }
+        return nfc_write(argv[2], value) == 0 ? 0 : 1;
+    }
+    printf("用法: nfc read | nfc write text <内容> | nfc write uri <URI> | nfc prov | nfc stop\n");
+    return 1;
+}
+
 int console_start(void)
 {
     /* 用 USB Serial/JTAG 而不是 UART0：板上 USB-C 直连，插上就能用 */
@@ -113,7 +173,7 @@ int console_start(void)
 
     esp_console_repl_t *repl = NULL;
     esp_console_repl_config_t repl_cfg = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
-    repl_cfg.max_cmdline_length = 64;
+    repl_cfg.max_cmdline_length = 256;
     repl_cfg.prompt = "m35>";
 
     esp_console_dev_usb_serial_jtag_config_t hw_cfg =
@@ -134,12 +194,18 @@ int console_start(void)
                                         .func = &cmd_ota };
     const esp_console_cmd_t prov_cmd = { .command = "prov", .help = "开启 SoftAP 配网",
                                          .func = &cmd_prov };
+    const esp_console_cmd_t ir_cmd = { .command = "ir", .help = "红外 learn/send/list/delete",
+                                       .func = &cmd_ir };
+    const esp_console_cmd_t nfc_cmd = { .command = "nfc", .help = "NFC read/write/prov/stop",
+                                        .func = &cmd_nfc };
     esp_console_cmd_register(&wifi_cmd);
     esp_console_cmd_register(&host_cmd);
     esp_console_cmd_register(&name_cmd);
     esp_console_cmd_register(&info_cmd);
     esp_console_cmd_register(&ota_cmd);
     esp_console_cmd_register(&prov_cmd);
+    esp_console_cmd_register(&ir_cmd);
+    esp_console_cmd_register(&nfc_cmd);
 
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
     ESP_LOGI(TAG, "console on USB Serial/JTAG");

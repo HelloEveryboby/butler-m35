@@ -3,24 +3,24 @@
 #include "board_pins.h"
 #include "i2c_bus.h"
 
-#include <esp_attr.h>
 #include <esp_log.h>
-#include <driver/gpio.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 
 static const char *TAG = "ui";
 
+static SemaphoreHandle_t s_state_lock = NULL;
+
 static uint8_t s_out0 = AW_P0_CAM_PWDN;     // 上电默认：摄像头断电
-static uint8_t s_out1 = 0xFF;               // P1 全高 = 灯带全灭（低电平点亮）
+static uint8_t s_out1 = 0xFF;               // 灯灭，两路复位释放
+static uint8_t s_out0_hw = 0;
+static uint8_t s_out1_hw = 0;
+static bool s_out0_valid = false;
+static bool s_out1_valid = false;
 static uint8_t s_pattern = 0;
 static uint8_t s_bar_pattern = 0;
 static uint32_t s_tick = 0;
-static volatile bool s_iox_irq = false;
-
-static void IRAM_ATTR iox_isr(void *arg)
-{
-    s_iox_irq = true;
-}
 
 /* 按键消抖状态机 */
 typedef struct {
@@ -35,17 +35,34 @@ static key_state_t k1, k2;
 
 static int write_out0(void)
 {
-    return i2c_write_reg(AW9523B_ADDR, AW9523B_REG_OUT0, s_out0);
+    if (s_out0_valid && s_out0_hw == s_out0) return 0;
+    int rc = i2c_write_reg(AW9523B_ADDR, AW9523B_REG_OUT0, s_out0);
+    if (rc == 0) {
+        s_out0_hw = s_out0;
+        s_out0_valid = true;
+    }
+    return rc;
 }
 
 static int write_out1(void)
 {
-    return i2c_write_reg(AW9523B_ADDR, AW9523B_REG_OUT1, s_out1);
+    if (s_out1_valid && s_out1_hw == s_out1) return 0;
+    int rc = i2c_write_reg(AW9523B_ADDR, AW9523B_REG_OUT1, s_out1);
+    if (rc == 0) {
+        s_out1_hw = s_out1;
+        s_out1_valid = true;
+    }
+    return rc;
 }
 
 static bool read_in0(uint8_t *v)
 {
     return i2c_read_reg(AW9523B_ADDR, AW9523B_REG_IN0, v) == 0;
+}
+
+static bool read_in1(uint8_t *v)
+{
+    return i2c_read_reg(AW9523B_ADDR, AW9523B_REG_IN1, v) == 0;
 }
 
 int ui_init(void)
@@ -54,6 +71,9 @@ int ui_init(void)
         ESP_LOGE(TAG, "AW9523B not found at 0x%02X", AW9523B_ADDR);
         return -1;
     }
+
+    s_state_lock = xSemaphoreCreateMutex();
+    if (!s_state_lock) return -1;
 
     /* 软复位后重新配置；ID 寄存器应为 0x23 */
     i2c_write_reg(AW9523B_ADDR, AW9523B_REG_SW, 0x00);
@@ -64,42 +84,33 @@ int ui_init(void)
         ESP_LOGI(TAG, "AW9523B id=0x%02X", id);
     }
 
-    /* P0 全部当普通 GPIO（LEDM=1）；P0_0/1 输入（按键），P0_6/7 输入（状态），
-     * 其余输出；P1_0..P1_2 输出驱动三颗白光灯带 */
+    /* P0/P1 均为普通 GPIO；P1_3/5 控制复位，P1_4/6/7 为输入。 */
     i2c_write_reg(AW9523B_ADDR, AW9523B_REG_LEDM0, 0xFF);
     i2c_write_reg(AW9523B_ADDR, AW9523B_REG_LEDM1, 0xFF);
     i2c_write_reg(AW9523B_ADDR, AW9523B_REG_CFG0, AW_P0_KEY1 | AW_P0_KEY2 |
                   AW_P0_CHG_STAT | AW_P0_FUEL_ALRT);
-    i2c_write_reg(AW9523B_ADDR, AW9523B_REG_CFG1, 0xF8);   // P1_0..P1_2 输出，其余输入
+    i2c_write_reg(AW9523B_ADDR, AW9523B_REG_CFG1,
+                  AW_P1_IMU_INT2 | AW_P1_NFC_IRQ | AW_P1_PWR_KEY);
 
+    s_out0_valid = false;
+    s_out1_valid = false;
     s_out0 = AW_P0_CAM_PWDN;      // 摄像头 PWDN 拉高 = 关
     write_out0();
-    s_out1 = 0xFF;                // 灯带全灭
+    s_out1 = 0xFF;                // 灯带全灭，eMMC/NFC 复位释放
     write_out1();
 
-    /* V1.3：INTN 开漏输出，接 IO33，下降沿中断；初始化失败时退化为轮询 */
-    gpio_config_t gi = {
-        .pin_bit_mask = 1ULL << PIN_IOX_INT,
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_NEGEDGE,
-    };
-    gpio_config(&gi);
-    if (gpio_isr_handler_add(PIN_IOX_INT, iox_isr, NULL) != ESP_OK) {
-        ESP_LOGW(TAG, "IOX INT handler not installed, fallback to polling");
-    }
-
-    ESP_LOGI(TAG, "expander ready: keys / LED bar / camera power / INT");
+    ESP_LOGI(TAG, "expander ready: keys / LED bar / resets / NFC IRQ");
     return 0;
 }
 
 void ui_led(bool r, bool g)
 {
+    if (!s_state_lock || xSemaphoreTake(s_state_lock, pdMS_TO_TICKS(100)) != pdTRUE) return;
     s_out0 &= ~(AW_P0_LED_R | AW_P0_LED_G);
     if (r) s_out0 |= AW_P0_LED_R;
     if (g) s_out0 |= AW_P0_LED_G;
     write_out0();
+    xSemaphoreGive(s_state_lock);
 }
 
 void ui_led_pattern(uint8_t pattern)
@@ -110,9 +121,11 @@ void ui_led_pattern(uint8_t pattern)
 
 void ui_bar(uint8_t mask)
 {
+    if (!s_state_lock || xSemaphoreTake(s_state_lock, pdMS_TO_TICKS(100)) != pdTRUE) return;
     uint8_t m = mask & 0x07;
     s_out1 = (uint8_t)((s_out1 | 0x07) & ~m);   // 0=点亮（灌电流）
     write_out1();
+    xSemaphoreGive(s_state_lock);
 }
 
 void ui_bar_pattern(uint8_t pattern)
@@ -121,15 +134,48 @@ void ui_bar_pattern(uint8_t pattern)
     s_tick = 0;
 }
 
-bool ui_take_irq(void)
+static int out1_pulse(uint8_t mask, uint32_t low_ms, uint32_t release_ms)
 {
-    bool v = s_iox_irq;
-    s_iox_irq = false;
-    return v;
+    if (!s_state_lock || xSemaphoreTake(s_state_lock, pdMS_TO_TICKS(100)) != pdTRUE) return -1;
+    s_out1 &= ~mask;
+    int rc = write_out1();
+    vTaskDelay(pdMS_TO_TICKS(low_ms));
+    s_out1 |= mask;
+    if (write_out1() != 0) rc = -1;
+    vTaskDelay(pdMS_TO_TICKS(release_ms));
+    xSemaphoreGive(s_state_lock);
+    return rc;
+}
+
+int ui_emmc_reset_pulse(void)
+{
+    return out1_pulse(AW_P1_EMMC_RST, 2, 5);
+}
+
+int ui_nfc_reset_pulse(void)
+{
+    return out1_pulse(AW_P1_NFC_RST, 10, 50);
+}
+
+int ui_nfc_irq_asserted(void)
+{
+    uint8_t value = 0;
+    if (!read_in1(&value)) return -1;
+    return (value & AW_P1_NFC_IRQ) == 0 ? 1 : 0;
+}
+
+int ui_power_key_pressed(bool *pressed)
+{
+    if (!pressed) return -1;
+    uint8_t value = 0;
+    if (!read_in1(&value)) return -1;
+    *pressed = (value & AW_P1_PWR_KEY) == 0;
+    return 0;
 }
 
 int ui_camera_power(bool on)
 {
+    if (!s_state_lock || xSemaphoreTake(s_state_lock, pdMS_TO_TICKS(100)) != pdTRUE) return -1;
     if (on) {
         s_out0 &= ~AW_P0_CAM_PWDN;        // 退出 power-down
         s_out0 &= ~AW_P0_CAM_RST;         // 保持复位
@@ -143,6 +189,7 @@ int ui_camera_power(bool on)
         s_out0 &= ~AW_P0_CAM_RST;
         write_out0();
     }
+    xSemaphoreGive(s_state_lock);
     return 0;
 }
 
@@ -241,6 +288,4 @@ void ui_poll(ui_events_t *ev)
     default: bar = 0; break;
     }
     ui_bar(bar);
-
-    s_iox_irq = false;                              // 中断已由本轮轮询消化
 }

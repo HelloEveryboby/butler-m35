@@ -1,4 +1,6 @@
 #include "ota.h"
+#include "ir.h"
+#include "nfc.h"
 
 #include <esp_https_ota.h>
 #include <esp_log.h>
@@ -22,6 +24,8 @@ static void ota_task(void *arg)
     char *url = (char *)arg;
     s_running = true;
     ESP_LOGI(TAG, "OTA start: %s", url);
+    nfc_stop();
+    ir_stop();
 
     esp_http_client_config_t http = {
         .url = url,
@@ -39,6 +43,8 @@ static void ota_task(void *arg)
 
     ESP_LOGE(TAG, "OTA failed: %s", esp_err_to_name(err));
     s_running = false;
+    nfc_init();
+    ir_init();
     free(url);
     vTaskDelete(NULL);
 }

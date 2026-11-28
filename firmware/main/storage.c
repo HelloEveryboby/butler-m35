@@ -1,14 +1,12 @@
 #include "storage.h"
 #include "app_config.h"
 #include "board_pins.h"
+#include "ui.h"
 
 #include <esp_log.h>
 #include <esp_vfs_fat.h>
 #include <ff.h>
-#include <driver/gpio.h>
 #include <driver/sdmmc_host.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 #include <sdmmc_cmd.h>
 #include "pcm.h"
 
@@ -24,26 +22,11 @@ static bool s_mounted = false;
 static sdmmc_card_t *s_card = NULL;
 static uint32_t s_seq = 0;
 
-/* V1.3：eMMC RST_n 接 IO34，上电给一个低脉冲再释放，避免暖复位后卡在异常状态 */
-static void emmc_reset_pulse(void)
-{
-    gpio_config_t io = {
-        .pin_bit_mask = 1ULL << PIN_EMMC_RST,
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    gpio_config(&io);
-    gpio_set_level(PIN_EMMC_RST, 0);
-    vTaskDelay(pdMS_TO_TICKS(2));
-    gpio_set_level(PIN_EMMC_RST, 1);
-    vTaskDelay(pdMS_TO_TICKS(5));
-}
-
 int storage_init(void)
 {
-    emmc_reset_pulse();
+    if (ui_emmc_reset_pulse() != 0) {
+        ESP_LOGW(TAG, "eMMC reset pulse failed");
+    }
 
     esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {
         .format_if_mount_failed = true,     // 首板上电空片，格式化一次

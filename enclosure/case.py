@@ -39,6 +39,7 @@ COLOR_RING = np.array([0.86, 0.875, 0.90])
 COLOR_KEY = np.array([0.175, 0.185, 0.200])
 COLOR_PIPE = np.array([1.0, 0.86, 0.62])
 COLOR_GLASS = np.array([0.05, 0.06, 0.09])
+COLOR_IR = np.array([0.16, 0.035, 0.045])
 
 
 def bx(x: float, y: float) -> tuple[float, float]:
@@ -50,9 +51,17 @@ CAM = (-9.5, 12.0)
 MIC = bx(32.3, 13.4)
 LED = bx(17.2, 10.2)
 LEDS = [bx(9.0, 10.2), bx(15.0, 10.2), bx(21.0, 10.2), bx(27.0, 10.2)]   # V1.3：3 白 + 1 双色
-USBC = bx(16.9, 5.2)
-KEY1 = bx(32.9, 23.4)          # V1.3：按键移到右壁
-KEY2 = bx(32.9, 20.0)
+USBC = bx(19.0, 5.2)
+KEY1 = bx(32.9, 33.0)          # V2：避开 WROOM 模组与 eMMC
+KEY2 = bx(32.9, 30.0)
+IR_TX = bx(29.5, 32.5)
+IR_RX = bx(25.5, 30.5)
+IR_WINDOW = (10.0, 14.0)
+NFC_CENTER = (0.0, 0.0)       # 下壳外侧，手机贴合面
+NFC_FPC_SIZE = 28.0
+NFC_POCKET_SIZE = 29.0
+NFC_POCKET_DEPTH = 0.35       # 0.12mm FPC + 0.10mm 铁氧体 + 胶粘余量
+NFC_FEED = bx(27.0, 4.0)
 
 STRIP_LEN, STRIP_W, STRIP_AMP, STRIP_PERIOD = 22.0, 1.7, 0.9, 11.0
 BAT_W, BAT_H = 32.0, 26.0
@@ -131,6 +140,18 @@ def make_top() -> Manifold:
     body = body + box(LED[0] - 12.6, LED[1] - 3.8, Z_CEIL - 2.4,
                       LED[0] + 12.6, LED[1] - 2.5, Z_CEIL)
 
+    # 红外收发独立通光孔、黑色隔离筒及一块 IR 透射窗片的浅沉槽。
+    body = body - cyl_z(Z_CEIL - 0.3, H_TOTAL + 0.5, *IR_TX, 1.6, 48)
+    body = body - cyl_z(Z_CEIL - 0.3, H_TOTAL + 0.5, *IR_RX, 2.3, 48)
+    body = body + (cyl_z(Z_BOARD_TOP, Z_CEIL, *IR_TX, 2.6, 48)
+                   - cyl_z(Z_BOARD_TOP - 0.1, Z_CEIL + 0.1, *IR_TX, 2.1, 48))
+    body = body - (Manifold.extrude(rrect(9.8, 8.6, 1.0), 0.8)
+                   .translate((IR_WINDOW[0], IR_WINDOW[1], H_TOTAL - 0.45)))
+
+    # WROOM 天线左侧外伸的内壁避位，保留 0.20mm 外侧薄壁且不开外观孔。
+    body = body - box(-OUT / 2 + 0.20, -1.2, 6.9,
+                      -OUT / 2 + WALL + 0.25, 17.2, 10.6)
+
     # 挂绳环：截面 10×3.0，从 y=19 伸到 25.4
     # 挂绳环：平贴在顶面边缘、向外伸 4 mm 的薄片，中间掏孔
     loop = (Manifold.extrude(rrect(10.0, 5.6, 2.8), 3.0)
@@ -195,6 +216,17 @@ def make_bottom() -> Manifold:
 
     # 备用指示孔
     body = body - cyl_z(-0.2, 0.9, 8.2, -13.5, 1.0, 32)
+
+    # 背面 NFC FPC + 铁氧体浅槽、两侧保位凸边和底部 FPC 进线通道。
+    body = body - (Manifold.extrude(rrect(NFC_POCKET_SIZE, NFC_POCKET_SIZE, 2.0), NFC_POCKET_DEPTH + 0.1)
+                   .translate((NFC_CENTER[0], NFC_CENTER[1], -0.1)))
+    for sx in (-1, 1):
+        body = body + box(sx * 14.45 - 0.28, -11.0, 0.05,
+                          sx * 14.45 + 0.28, -7.0, NFC_POCKET_DEPTH + 0.05)
+    body = body - box(NFC_FEED[0] - 2.0, -OUT / 2 - 0.2, -0.1,
+                      NFC_FEED[0] + 2.0, -NFC_POCKET_SIZE / 2 + 0.5, NFC_POCKET_DEPTH)
+    body = body - box(NFC_FEED[0] - 2.0, -OUT / 2 - 0.2, 0.05,
+                      NFC_FEED[0] + 2.0, -OUT / 2 + 1.6, 0.80)
     return body
 
 
@@ -231,6 +263,12 @@ def make_lens_glass() -> Manifold:
     return cyl_z(H_TOTAL - 0.75, H_TOTAL - 0.3, *CAM, 4.8, 96)
 
 
+def make_ir_window() -> Manifold:
+    """单块 940nm 高透 IR-PMMA 窗片；内部黑色隔离筒抑制收发串光。"""
+    return (Manifold.extrude(rrect(9.6, 8.4, 0.9), 0.4)
+            .translate((IR_WINDOW[0], IR_WINDOW[1], H_TOTAL - 0.45)))
+
+
 # ---------------------------------------------------------------- STL 写出
 def write_stl(m: Manifold, path: str, name: str) -> int:
     mesh = m.to_mesh()
@@ -240,12 +278,12 @@ def write_stl(m: Manifold, path: str, name: str) -> int:
     n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
     ln = np.linalg.norm(n, axis=1, keepdims=True)
     n = np.divide(n, np.where(ln == 0, 1, ln))
-    rec = np.concatenate([n, tris[:, 0], tris[:, 1], tris[:, 2]], axis=1).astype(np.float32)
-    rec = np.hstack([rec, np.zeros((len(rec), 2), dtype=np.float32)])   # 50 字节/面
+    rec = np.zeros(len(f), dtype=[("data", "<f4", (12,)), ("attr", "<u2")])
+    rec["data"] = np.concatenate([n, tris[:, 0], tris[:, 1], tris[:, 2]], axis=1)
     with open(path, "wb") as fp:
         fp.write(name.encode()[:40].ljust(80, b" "))
         fp.write(np.uint32(len(f)).tobytes())
-        fp.write(rec.tobytes())
+        fp.write(rec.tobytes())                       # 50 字节/面
     return len(f)
 
 
@@ -257,11 +295,13 @@ def assemble():
     pipe = make_light_pipe()
     lens = make_lens_ring()
     glass = make_lens_glass()
+    ir_window = make_ir_window()
 
     k1 = key.translate((0, KEY1[1], 0))
     k2 = key.translate((0, KEY2[1], 0))
     return {"上壳": top, "下壳": bottom, "银圈": ring, "侧按键": key,
-            "导光条": pipe, "镜头压环": lens, "镜头玻璃": glass}, (k1, k2)
+            "导光条": pipe, "镜头压环": lens, "镜头玻璃": glass,
+            "红外窗口": ir_window}, (k1, k2)
 
 
 def main() -> None:
@@ -280,20 +320,21 @@ def main() -> None:
         v = np.asarray(mb.vert_properties)[:, :3]
         return v[np.asarray(mb.tri_verts)]
 
-    top, bottom, ring, key, pipe, lens, glass = (
+    top, bottom, ring, key, pipe, lens, glass, ir_window = (
         parts["上壳"], parts["下壳"], parts["银圈"], parts["侧按键"],
-        parts["导光条"], parts["镜头压环"], parts["镜头玻璃"])
+        parts["导光条"], parts["镜头压环"], parts["镜头玻璃"], parts["红外窗口"])
 
     assy = [(tris(bottom), COLOR_BOT),
             (tris(k1), COLOR_KEY), (tris(k2), COLOR_KEY), (tris(ring), COLOR_RING),
             (tris(top), COLOR_TOP), (tris(lens), COLOR_RING), (tris(glass), COLOR_GLASS),
-            (tris(pipe), COLOR_PIPE)]
+            (tris(pipe), COLOR_PIPE), (tris(ir_window), COLOR_IR)]
 
     raster.render(assy, os.path.join(IMG_DIR, "装配渲染.png"), yaw=-32, pitch=52,
                   focus=(0, 0, 7), extent=28.0, w=1800, h=1800, shadow=False)
     raster.render(assy, os.path.join(IMG_DIR, "正面.png"), yaw=0, pitch=88,
                   focus=(0, 0, 7), extent=26.5, w=1600, h=1600, shadow=False)
-    raster.render([(tris(top), COLOR_TOP), (tris(ring), COLOR_RING), (tris(lens), COLOR_RING)],
+    raster.render([(tris(top), COLOR_TOP), (tris(ring), COLOR_RING), (tris(lens), COLOR_RING),
+                   (tris(ir_window), COLOR_IR)],
                   os.path.join(IMG_DIR, "上壳.png"), yaw=-40, pitch=60,
                   focus=(0, 1, 9), extent=27, w=1400, h=1400)
     raster.render([(tris(bottom), COLOR_BOT), (tris(k1), COLOR_KEY), (tris(k2), COLOR_KEY)],

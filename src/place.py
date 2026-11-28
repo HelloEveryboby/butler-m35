@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""小器件自动摆放：按两个网络的最近焊盘取中点，螺旋搜索空位"""
+"""小器件自动摆放：按网络焊盘取目标点，在全板网格进行 best-fit 搜索。"""
 import json, math, sys
 import numpy as np
 import model as M
@@ -35,45 +35,45 @@ def extents(c, rot_deg):
     return w, h
 
 
-# 板边、天线净空先占位
+# 板边与 ESP32-S3-WROOM-1 板载天线左侧外伸净空先占位。
 mark(0, 0, 0.55, 35); mark(34.45, 0, 35, 35)
 mark(0, 0, 35, 0.55); mark(0, 34.45, 35, 35)
-mark(0.5, 18.0, 8.8, 24.0)          # 射频净空（A1 在左壁中部，靠近 U1 射频脚）
+mark(0.0, 17.0, 3.5, 35.0)         # 四层禁铜，模组本体天线位于左板边之外
 
-# V1.3：射频匹配网络与灯带 LED 位置固定，不参与自动摆放
-FIXED = {"C23", "C24", "L2", "R20", "D2", "D3", "D4", "D5"}
-for _ref in FIXED:
-    _c = M.C[_ref]
-    _w, _h = extents(_c, _c["rot"])
-    mark(_c["cx"] - _w / 2 - 0.15, _c["cy"] - _h / 2 - 0.15,
-         _c["cx"] + _w / 2 + 0.15, _c["cy"] + _h / 2 + 0.15)
+# NFC 晶振/EMC/匹配和灯带位置固定；匹配器件成组靠近 J4，不参与自动摆放。
+FIXED = {"D2", "D3", "D4", "D5", "C23", "C24", "L3", "L4",
+         "C29", "C30", "C31", "C32", "C33", "C34", "C35", "C36", "C41", "C25", "C44", "C45", "R47", "R48"}
+AUTO = {c["ref"] for c in M.C.values()
+        if c["body"][0] * c["body"][1] <= 1.6 and len(c["pads"]) == 2
+        and c["ref"] not in FIXED}
 
-big = [c for c in M.C.values() if c["body"][0] * c["body"][1] > 1.6]
-for c in big:
-    w, h = extents(c, c["rot"])
-    mark(c["cx"] - w / 2 - 0.12, c["cy"] - h / 2 - 0.12,
-         c["cx"] + w / 2 + 0.12, c["cy"] + h / 2 + 0.12)
-
-# 大器件焊盘（含 0.1 间隙）
-for c in M.C.values():
-    if c["body"][0] * c["body"][1] <= 1.6:
+# 所有非自动器件都占据本体和焊盘，包括多脚 LED、单焊盘测试点及固定匹配器件。
+for _c in M.C.values():
+    if _c["ref"] in AUTO:
         continue
-    for p in c["pads"]:
-        dx, dy = rot(p["x"], p["y"], c["rot"])
-        w, h = (p["h"], p["w"]) if c["rot"] in (90, 270) else (p["w"], p["h"])
-        mark(c["cx"] + dx - w / 2 - 0.1, c["cy"] + dy - h / 2 - 0.1,
-             c["cx"] + dx + w / 2 + 0.1, c["cy"] + dy + h / 2 + 0.1)
+    _w, _h = extents(_c, _c["rot"])
+    _m = 0.10 if _c["ref"] in FIXED else 0.08
+    mark(_c["cx"] - _w / 2 - _m, _c["cy"] - _h / 2 - _m,
+         _c["cx"] + _w / 2 + _m, _c["cy"] + _h / 2 + _m)
+    for _p in _c["pads"]:
+        _dx, _dy = rot(_p["x"], _p["y"], _c["rot"])
+        _pw, _ph = (_p["h"], _p["w"]) if _c["rot"] in (90, 270) else (_p["w"], _p["h"])
+        mark(_c["cx"] + _dx - _pw / 2 - 0.05, _c["cy"] + _dy - _ph / 2 - 0.05,
+             _c["cx"] + _dx + _pw / 2 + 0.05, _c["cy"] + _dy + _ph / 2 + 0.05)
 
-# 每个网络的焊盘坐标池
+# 每个网络的已固定焊盘坐标池
 net_pads = {}
 for c in M.C.values():
+    if c["ref"] in AUTO:
+        continue
     for p in c["pads"]:
-        if p["net"] and c["body"][0] * c["body"][1] > 1.6:
+        if p["net"]:
             dx, dy = rot(p["x"], p["y"], c["rot"])
             net_pads.setdefault(p["net"], []).append((c["cx"] + dx, c["cy"] + dy))
 
-small = [c for c in M.C.values() if c["body"][0] * c["body"][1] <= 1.6
-         and len(c["pads"]) == 2 and c["ref"] not in FIXED]
+small = [c for c in M.C.values() if c["ref"] in AUTO]
+# 专用信号网络先落位，3V3/GND 等可从平面取电的通用器件最后填缝。
+small.sort(key=lambda c: min(len(net_pads.get(p["net"], [])) for p in c["pads"]))
 
 
 def nearest(net, pos):
@@ -98,42 +98,42 @@ for c in small:
                 best_t, best_d = t, d
     tx, ty = best_t
     best = None
-    for r in range(0, 80):
-        for ang in range(0, 360, 30):
-            x = tx + r * 0.12 * math.cos(math.radians(ang))
-            y = ty + r * 0.12 * math.sin(math.radians(ang))
-            if not (0.9 < x < 34.1 and 0.9 < y < 34.1):
-                continue
+    # 全板粗网格 best-fit：优先填入已有器件旁的窄缝，避免最近点螺旋搜索
+    # 过早把连续空闲区切碎；网络距离仍占主导，去耦电容不会因此远离所属器件。
+    for iy in range(9, 341):
+        y = iy * G
+        for ix in range(9, 341):
+            x = ix * G
             for rot_deg in (0, 90):
                 w, h = extents(c, rot_deg)
-                bx0, by0, bx1, by1 = x - w / 2 - 0.13, y - h / 2 - 0.13, x + w / 2 + 0.13, y + h / 2 + 0.13
+                bx0, by0, bx1, by1 = x - w / 2 - 0.05, y - h / 2 - 0.05, x + w / 2 + 0.05, y + h / 2 + 0.05
                 if not free(bx0, by0, bx1, by1):
                     continue
-                # 焊盘铜箔留 0.1 间隙
                 okpad = True
                 for p in c["pads"]:
                     dx, dy = rot(p["x"], p["y"], rot_deg)
                     pw, ph = (p["h"], p["w"]) if rot_deg in (90, 270) else (p["w"], p["h"])
-                    if not free(x + dx - pw / 2 - 0.1, y + dy - ph / 2 - 0.1,
-                                x + dx + pw / 2 + 0.1, y + dy + ph / 2 + 0.1):
+                    if not free(x + dx - pw / 2 - 0.03, y + dy - ph / 2 - 0.03,
+                                x + dx + pw / 2 + 0.03, y + dy + ph / 2 + 0.03):
                         okpad = False
                         break
                 if not okpad:
                     continue
-                cost = (nearest(n1, (x, y)) + nearest(n2, (x, y))) * 1.8 + math.dist((x, y), (tx, ty))
+                surround = cells(bx0 - 0.2, by0 - 0.2, bx1 + 0.2, by1 + 0.2)
+                touch = int(occ[surround].sum())
+                cost = ((nearest(n1, (x, y)) + nearest(n2, (x, y))) * 0.9
+                        + math.dist((x, y), (tx, ty)) * 0.3 - touch * 0.12)
                 if best is None or cost < best[0]:
                     best = (cost, x, y, rot_deg)
-        if best and r > 12:
-            break
-    assert best, c["ref"]
+    assert best, (c["ref"], f"已摆 {len(placed)} 个小器件", f"剩余网格 {int((~occ).sum())}")
     _, x, y, rot_deg = best
     c["cx"], c["cy"], c["rot"] = round(x, 2), round(y, 2), rot_deg
     w, h = extents(c, rot_deg)
-    mark(x - w / 2 - 0.13, y - h / 2 - 0.13, x + w / 2 + 0.13, y + h / 2 + 0.12)
+    mark(x - w / 2 - 0.05, y - h / 2 - 0.05, x + w / 2 + 0.05, y + h / 2 + 0.05)
     for p in c["pads"]:
         dx, dy = rot(p["x"], p["y"], rot_deg)
         pw, ph = (p["h"], p["w"]) if rot_deg in (90, 270) else (p["w"], p["h"])
-        mark(x + dx - pw / 2 - 0.1, y + dy - ph / 2 - 0.1, x + dx + pw / 2 + 0.1, y + dy + ph / 2 + 0.1)
+        mark(x + dx - pw / 2 - 0.03, y + dy - ph / 2 - 0.03, x + dx + pw / 2 + 0.03, y + dy + ph / 2 + 0.03)
         net_pads.setdefault(p["net"], []).append((x + dx, y + dy))
     placed.append((c["ref"], x, y, rot_deg))
 
