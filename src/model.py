@@ -1,0 +1,373 @@
+# -*- coding: utf-8 -*-
+"""M35 主板的器件、封装与网表模型（mm，板左下角为原点，y 向上）"""
+import math
+
+BOARD = dict(w=35.0, h=35.0, r=1.5, t=0.8)
+
+C = {}   # ref -> component
+
+
+def comp(ref, value, pkg, body, cx, cy, rot=0, side="top", pads=None, silk=None, desc=""):
+    C[ref] = dict(ref=ref, value=value, pkg=pkg, body=body, cx=cx, cy=cy, rot=rot,
+                  side=side, pads=pads or [], silk=silk, desc=desc)
+    return C[ref]
+
+
+def P(n, x, y, w, h, net=None, name="", shape="rect"):
+    return dict(n=str(n), x=x, y=y, w=w, h=h, net=net, name=name, shape=shape)
+
+
+def perimeter(body, pitch, n_per_side, pad_long, pad_wide, start=1, names=None):
+    """四边引脚，逆时针：底(左→右)、右(下→上)、顶(右→左)、左(上→下)"""
+    out = []
+    k = 0
+    span = (n_per_side - 1) * pitch
+    for side in range(4):
+        for i in range(n_per_side):
+            t = -span / 2 + i * pitch
+            d = body / 2 - pad_long / 2 + 0.02
+            if side == 0:      # bottom
+                x, y, w, h = t, -d, pad_wide, pad_long
+            elif side == 1:    # right
+                x, y, w, h = d, t, pad_long, pad_wide
+            elif side == 2:    # top
+                x, y, w, h = -t, d, pad_wide, pad_long
+            else:              # left
+                x, y, w, h = -d, -t, pad_long, pad_wide
+            nm = names[k] if names and k < len(names) else ""
+            out.append(P(start + k, x, y, w, h, nm and nm[0], nm and nm[1], "rect"))
+            k += 1
+    return out
+
+
+def grid_pads(nx, ny, pitch, dia, ball_names, skip=()):
+    out = []
+    ox = (nx - 1) * pitch / 2
+    oy = (ny - 1) * pitch / 2
+    k = 0
+    for j in range(ny):
+        for i in range(nx):
+            if (i, j) in skip:
+                continue
+            name = ball_names[k] if k < len(ball_names) else ""
+            out.append(P(ball_names[k][0] if ball_names else k + 1,
+                         -ox + i * pitch, oy - j * pitch, dia, dia,
+                         name[1] if name else None, name[2] if name else "", "circ"))
+            k += 1
+    return out
+
+
+# ---------------------------------------------------------------- 主控 U1
+esp_pins = {
+    1: ("3V3", ""), 2: ("3V3", ""), 3: ("3V3", ""), 4: ("IOX_INT", "IO33"), 5: ("EMMC_RST", "IO34"),
+    6: ("PWR_KEY", "IO35"), 7: ("CHIP_PU", "EN"), 8: ("BOOT_BTN", "IO0"), 9: ("USB_DM", "IO19"),
+    10: ("USB_DP", "IO20"), 11: ("UART_TX", "IO43"), 12: ("UART_RX", "IO44"),
+    13: ("IMU_INT2", "IO36"), 14: ("PWR_HOLD", "IO3"),
+    15: ("I2S_SD_IN", "IO5"), 16: ("CAM_HREF", "IO6"), 17: ("CAM_VSYNC", "IO7"),
+    18: ("I2C_SDA", "IO8"), 19: ("I2C_SCL", "IO9"), 20: ("CAM_XCLK", "IO10"),
+    21: ("CAM_PCLK", "IO11"), 22: ("EMMC_D2", "IO12"), 23: ("EMMC_D3", "IO13"),
+    24: ("EMMC_CLK", "IO14"), 25: ("EMMC_CMD", "IO15"), 26: ("I2S_BCLK", "IO16"),
+    27: ("I2S_WS", "IO17"), 28: ("I2S_SD_OUT", "IO18"),
+    29: ("CAM_D7", "IO21"), 30: ("CAM_D0", "IO38"), 31: ("CAM_D1", "IO39"),
+    32: ("CAM_D2", "IO40"), 33: ("CAM_D3", "IO41"), 34: ("CAM_D4", "IO42"),
+    35: ("CAM_D5", "IO47"), 36: ("CAM_D6", "IO48"), 37: ("GND", ""), 38: ("GND", ""),
+    39: ("EMMC_D0", "IO2"), 40: ("EMMC_D1", "IO4"),
+    41: ("FLASH_CS", "IO26"), 42: ("FLASH_D0", "IO27"), 43: ("FLASH_CLK", "IO28"),
+    44: ("FLASH_D1", "IO29"), 45: ("FLASH_D2", "IO30"), 46: ("FLASH_D3", "IO31"),
+    47: ("3V3", ""), 48: ("GND", ""), 49: ("GND", ""), 50: ("RF_50", "LNA_IN"),
+    51: ("GND", ""), 52: ("GND", ""), 53: ("3V3", ""), 54: ("3V3", ""),
+    55: ("IMU_INT1", "IO1"), 56: ("GND", ""),
+}
+pads = perimeter(7.0, 0.4, 14, 0.55, 0.20)
+for p in pads:
+    net, nm = esp_pins.get(int(p["n"]), ("", ""))
+    p["net"], p["name"] = net or None, nm
+pads.append(P(57, 0, 0, 5.1, 5.1, "GND", "EP", "rect"))
+comp("U1", "ESP32-S3R8", "QFN-56 7x7", (7.0, 7.0), 12.5, 22.0, 0, pads=pads,
+     desc="双核 LX7 240MHz / 8MB PSRAM / Wi-Fi+BLE5")
+
+# ---------------------------------------------------------------- 程序 Flash U2
+u2 = [P(1, -1.4, -1.1, 0.6, 0.35, "FLASH_CS"), P(2, -0.6, -1.1, 0.6, 0.35, "FLASH_D0"),
+      P(3, 0.2, -1.1, 0.6, 0.35, "FLASH_D1"), P(4, 1.0, -1.1, 0.6, 0.35, "FLASH_CLK"),
+      P(5, 1.0, 1.1, 0.6, 0.35, "FLASH_D2"), P(6, 0.2, 1.1, 0.6, 0.35, "FLASH_D3"),
+      P(7, -0.6, 1.1, 0.6, 0.35, "3V3"), P(8, -1.4, 1.1, 0.6, 0.35, "GND")]
+comp("U2", "W25Q128JVUXIQ", "USON-8 4x3", (4.0, 3.0), 19.0, 23.4, 0, pads=u2,
+     desc="16MB QSPI Flash")
+
+# ---------------------------------------------------------------- 主时钟 Y1
+comp("Y1", "40MHz", "3225", (3.2, 2.5), 19.2, 19.4, 0,
+     pads=[P(1, -1.1, 0, 0.9, 1.0, "XTAL_IN"), P(2, 1.1, 0, 0.9, 1.0, "XTAL_OUT"),
+           P(3, 0, -0.85, 0.8, 0.9, "GND"), P(4, 0, 0.85, 0.8, 0.9, "GND")],
+     desc="40MHz ±10ppm 8pF")
+
+# ---------------------------------------------------------------- eMMC U3
+emmc_names = ["7", "8", "9", "10", "11"]
+bnames, k = [], 0
+sig = {0: ("EMMC_D0", "D0"), 1: ("EMMC_D1", "D1"), 2: ("EMMC_D2", "D2"), 3: ("EMMC_D3", "D3"),
+       12: ("EMMC_CMD", "CMD"), 13: ("EMMC_CLK", "CLK"), 24: ("EMMC_RST", "RST_n"),
+       25: ("EMMC_DS", "DS")}
+for j in range(13):
+    for i in range(13):
+        if 4 <= i <= 8 and 4 <= j <= 8:      # 中间 5x5 去球
+            continue
+        n = k
+        nm = sig.get(n, ("3V3", "VCC") if n % 7 == 0 else ("GND", "VSS"))
+        bnames.append(str(n + 1), )
+        k += 1
+# 构造 eMMC 焊球
+u3 = []
+ox = oy = 6 * 0.5 / 1
+idx = 0
+for j in range(13):
+    for i in range(13):
+        if 4 <= i <= 8 and 4 <= j <= 8:
+            continue
+        nm = sig.get(idx, ("3V3", "VCC") if idx % 9 == 3 else ("GND", "VSS"))
+        u3.append(P(idx + 1, (i - 6) * 0.5, (6 - j) * 0.5, 0.30, 0.30, nm[0], nm[1], "circ"))
+        idx += 1
+comp("U3", "KLMBG1REWF-B04P", "BGA-153 11.5x13", (11.5, 13.0), 27.6, 21.6, 90, pads=u3,
+     desc="32GB eMMC5.1")
+
+# ---------------------------------------------------------------- 摄像头 FPC J1
+cam = ["GND", "I2C_SCL", "I2C_SDA", "CAM_D7", "CAM_D6", "CAM_D5", "CAM_D4", "CAM_D3",
+       "CAM_D2", "CAM_D1", "CAM_D0", "CAM_PCLK", "CAM_VSYNC", "CAM_HREF", "CAM_PWDN",
+       "CAM_RST", "CAM_XCLK", "3V3", "3V3", "GND", "GND", "GND", "GND", "GND"]
+j1 = [P(i + 1, -5.75 + i * 0.5, 0, 0.30, 1.0, cam[i]) for i in range(24)]
+j1 += [P("MP1", -6.9, 0, 0.9, 1.6, "GND"), P("MP2", 6.9, 0, 0.9, 1.6, "GND")]
+comp("J1", "FH12-24S-0.5SH", "FPC-24P 0.5mm", (13.5, 4.5), 16.2, 31.4, 0, pads=j1,
+     desc="OV2640 模组排线")
+
+# ---------------------------------------------------------------- 麦克风 U4
+comp("U4", "ICS-43434", "LGA 3.5x2.65", (3.5, 2.65), 32.3, 13.4, 0,
+     pads=[P(1, -1.25, -0.85, 0.5, 0.5, "3V3", "VDD", "circ"),
+           P(2, -0.75, -0.85, 0.5, 0.5, "GND", "GND", "circ"),
+           P(3, 0, -0.85, 0.5, 0.5, "I2S_BCLK", "SCK", "circ"),
+           P(4, 0.75, -0.85, 0.5, 0.5, "I2S_WS", "WS", "circ"),
+           P(5, 1.25, -0.85, 0.5, 0.5, "I2S_SD_IN", "SD", "circ"),
+           P(6, -1.25, 0.85, 0.5, 0.5, "GND", "GND", "circ"),
+           P(7, 0, 0.85, 0.5, 0.5, "GND", "L/R", "circ"),
+           P(8, 1.25, 0.85, 0.5, 0.5, "GND", "GND", "circ")],
+     desc="I2S 24bit 数字麦克风")
+
+# ---------------------------------------------------------------- 功放 U5
+amp_pins = {1: ("GND", "GND"), 2: ("GND", "SD_MODE"), 3: ("GND", "GAIN"),
+            4: ("I2S_WS", "LRC"), 5: ("I2S_BCLK", "BCLK"), 6: ("I2S_SD_OUT", "DIN"),
+            7: ("VBAT", "VDD"), 8: ("GND", "GND"), 9: ("SPK_P", "OUTP"),
+            10: ("SPK_N", "OUTN"), 11: ("GND", "GND"), 12: ("GND", "GND"),
+            13: ("GND", "GND"), 14: ("GND", "GND"), 15: ("GND", "GND"), 16: ("GND", "GND")}
+u5 = perimeter(3.0, 0.5, 4, 0.45, 0.22, start=1)
+for p in u5:
+    net, nm = amp_pins.get(int(p["n"]), ("GND", ""))
+    p["net"], p["name"] = net, nm
+u5.append(P(17, 0, 0, 1.7, 1.7, "GND", "EP"))
+comp("U5", "MAX98357AETE+T", "TQFN-16 3x3", (3.0, 3.0), 26.2, 13.2, 0, pads=u5,
+     desc="I2S 3.2W 数字功放")
+
+# ---------------------------------------------------------------- IO 扩展 U6
+aw = {1: ("I2C_SDA", "SDA"), 2: ("I2C_SCL", "SCL"), 3: ("IOX_INT", "INTN"),
+      4: ("3V3", "RSTN"), 5: ("GND", "ADDR"), 6: ("3V3", "VCC"),
+      7: ("KEY1", "P0_0"), 8: ("GND", "P0_1"), 9: ("LED_R", "P0_2"),
+      10: ("LED_G", "P0_3"), 11: ("CAM_PWDN", "P0_4"), 12: ("CAM_RST", "P0_5"),
+      13: ("CHG_STAT", "P0_6"), 14: ("FUEL_ALRT", "P0_7"),
+      15: ("LED_W1", "P1_0"), 16: ("LED_W2", "P1_1"), 17: ("LED_W3", "P1_2"),
+      19: ("GND", "GND"), 20: ("GND", "GND"), 21: ("GND", "GND"), 22: ("GND", "GND"),
+      23: ("GND", "GND"), 24: ("GND", "GND")}
+u6 = perimeter(4.0, 0.5, 6, 0.5, 0.25, start=1)
+for p in u6:
+    net, nm = aw.get(int(p["n"]), ("GND", "P1_x"))
+    p["net"], p["name"] = net, nm
+u6.append(P(25, 0, 0, 2.6, 2.6, "GND", "EP"))
+comp("U6", "AW9523B", "QFN-24 4x4", (4.0, 4.0), 19.0, 14.0, 0, pads=u6,
+     desc="16 路 PWM/GPIO，I2C")
+
+# ---------------------------------------------------------------- IMU U7
+comp("U7", "LIS2DW12", "LGA-12 2x2", (2.0, 2.0), 21.8, 11.4, 0,
+     pads=[P(1, -0.75, -0.5, 0.35, 0.5, "GND"),
+           P(2, -0.25, -0.5, 0.35, 0.5, "I2C_SDA"),
+           P(3, 0.25, -0.5, 0.35, 0.5, "I2C_SCL"),
+           P(4, 0.75, -0.5, 0.35, 0.5, "3V3"),
+           P(5, 0.75, 0.5, 0.35, 0.5, "IMU_INT1"),
+           P(6, 0.25, 0.5, 0.35, 0.5, "IMU_INT2"),
+           P(7, -0.25, 0.5, 0.35, 0.5, "3V3"),
+           P(8, -0.75, 0.5, 0.35, 0.5, "GND")],
+     desc="3 轴加速度计 1.6µA")
+
+# ---------------------------------------------------------------- 充电 U8
+comp("U8", "BQ25100", "WCSP-9 1.6x2.1", (1.6, 2.1), 4.9, 16.2, 0,
+     pads=[P(1, -0.5, 0.6, 0.28, 0.28, "VBUS", "IN", "circ"),
+           P(2, 0.5, 0.6, 0.28, 0.28, "VBAT", "OUT", "circ"),
+           P(3, -0.5, 0, 0.28, 0.28, "ISET", "ISET", "circ"),
+           P(4, 0.5, 0, 0.28, 0.28, "NTC", "TS", "circ"),
+           P(5, -0.5, -0.6, 0.28, 0.28, "CHG_STAT", "PG", "circ"),
+           P(6, 0.5, -0.6, 0.28, 0.28, "GND", "VSS", "circ"),
+           P(7, 0, 0.9, 0.28, 0.28, "VBUS", "CE", "circ"),
+           P(8, 0, -0.9, 0.28, 0.28, "ILIM", "ILIM", "circ"),
+           P(9, 0, 0.3, 0.28, 0.28, "GND", "VSS", "circ")],
+     desc="500mA 线性充电，带 NTC")
+
+# ---------------------------------------------------------------- 降压 U10
+comp("U10", "TPS62840", "SOT-563", (1.6, 1.2), 4.9, 13.2, 0,
+     pads=[P(1, -0.5, -0.45, 0.3, 0.45, "VSYS"), P(2, 0, -0.45, 0.3, 0.45, "GND"),
+           P(3, 0.5, -0.45, 0.3, 0.45, "SW"),
+           P(4, -0.5, 0.45, 0.3, 0.45, "VOS"), P(5, 0, 0.45, 0.3, 0.45, "3V3"),
+           P(6, 0.5, 0.45, 0.3, 0.45, "VSYS")],
+     desc="3.3V/750mA 同步降压")
+
+# ---------------------------------------------------------------- 电量计 U9
+comp("U9", "MAX17048", "TDFN-8 2x2", (2.0, 2.0), 7.4, 12.4, 0,
+     pads=[P(1, -0.6, 0.4, 0.4, 0.35, "3V3", "VDD"),
+           P(2, 0, 0.4, 0.4, 0.35, "GND", "GND"),
+           P(3, 0.6, 0.4, 0.4, 0.35, "I2C_SDA", "SDA"),
+           P(4, 0.6, -0.4, 0.4, 0.35, "I2C_SCL", "SCL"),
+           P(5, 0, -0.4, 0.4, 0.35, "FUEL_ALRT", "ALRT"),
+           P(6, -0.6, -0.4, 0.4, 0.35, "VBAT", "CELL"),
+           P(7, -0.35, 0, 0.3, 0.3, "GND"), P(8, 0.35, 0, 0.3, 0.3, "GND")],
+     desc="I2C 电量计")
+
+# ---------------------------------------------------------------- ESD U11
+comp("U11", "USBLC6-2SC6", "SOT-23-6", (3.0, 1.75), 13.6, 10.6, 0,
+     pads=[P(1, -1.0, -0.65, 0.6, 0.4, "USB_DM"), P(2, 0, -0.65, 0.6, 0.4, "GND"),
+           P(3, 1.0, -0.65, 0.6, 0.4, "USB_DP"),
+           P(4, 1.0, 0.65, 0.6, 0.4, "USB_DP"), P(5, 0, 0.65, 0.6, 0.4, "VBUS"),
+           P(6, -1.0, 0.65, 0.6, 0.4, "USB_DM")],
+     desc="USB D± ESD")
+
+# ---------------------------------------------------------------- USB-C J2
+jc = {1: "GND", 2: "USB_DP", 3: "USB_DM", 4: "VBUS"}
+j2 = []
+usbc_map = ["GND", "VBUS", "VBUS", "GND", "CC1", "USB_DP", "USB_DM", "GND",
+            "USB_DM", "USB_DP", "CC2", "GND", "VBUS", "VBUS", "GND", "GND"]
+for i in range(16):
+    j2.append(P(i + 1, -3.75 + i * 0.5, -1.9, 0.30, 1.2, usbc_map[i]))
+j2 += [P("SH1", -4.2, 2.2, 1.0, 2.0, "GND"), P("SH2", 4.2, 2.2, 1.0, 2.0, "GND")]
+comp("J2", "USB-C 16P", "USB-C 母座", (8.94, 7.35), 16.9, 5.2, 0, pads=j2,
+     desc="充电 + USB2.0 + 烧录")
+
+# ---------------------------------------------------------------- 电池 J3
+comp("J3", "JST-SH 1.25 2P", "SMD 4.2x2.8", (4.2, 2.8), 5.4, 6.6, 0,
+     pads=[P(1, -0.62, -0.7, 0.7, 1.2, "VBAT"), P(2, 0.62, -0.7, 0.7, 1.2, "GND"),
+           P("MP1", -1.9, 0.3, 1.0, 2.0, "GND"), P("MP2", 1.9, 0.3, 1.0, 2.0, "GND")],
+     desc="电池座，带 NTC")
+
+# ---------------------------------------------------------------- 按键 / LED / 天线 / 电感 / 喇叭
+comp("SW1", "TACT-SIDE 3.5x2.7", "TACT-SIDE 3.5x2.7", (3.5, 2.7), 32.9, 23.4, 0,
+     pads=[P(1, -1.0, 0, 1.0, 1.2, "KEY1"), P(2, 1.0, 0, 1.0, 1.2, "GND")],
+     desc="主按键（右侧按，贴右壁）")
+comp("SW2", "TACT-SIDE 3.5x2.7", "TACT-SIDE 3.5x2.7", (3.5, 2.7), 32.9, 20.0, 0,
+     pads=[P(1, -1.0, 0, 1.0, 1.2, "PWR_KEY"), P(2, 1.0, 0, 1.0, 1.2, "GND")],
+     desc="电源键（右侧按，接 P-MOS 自锁 + IO35 检测）")
+comp("D1", "双色 LED 0402", "0402-4P", (1.0, 1.0), 21.0, 10.2, 0,
+     pads=[P(1, -0.55, -0.35, 0.5, 0.45, "LED_R"), P(2, -0.55, 0.35, 0.5, 0.45, "GND"),
+           P(3, 0.55, 0.35, 0.5, 0.45, "LED_G"), P(4, 0.55, -0.35, 0.5, 0.45, "GND")],
+     desc="红/绿 状态灯（灯带中段）")
+for _ref, _x, _net in (("D2", 9.0, "LED_W1"), ("D3", 15.0, "LED_W2"), ("D4", 27.0, "LED_W3")):
+    comp(_ref, "白光 LED 0402", "0402", (1.0, 0.5), _x, 10.2, 0,
+         pads=[P(1, -0.45, 0, 0.5, 0.6, "3V3"), P(2, 0.45, 0, 0.5, 0.6, _net)],
+         desc="灯带白光 LED（AW9523B P1 恒流下沉）")
+comp("A1", "2450AT18A100", "芯片天线 3.2x1.6", (3.2, 1.6), 2.4, 21.0, 0,
+     pads=[P(1, 1.3, 0, 0.8, 1.2, "RF_ANT"), P(2, -1.3, 0, 0.8, 1.2, "GND")],
+     desc="2.4GHz 天线（V1.3 移到左壁中部，靠近 U1 射频脚）")
+comp("L1", "2.2uH", "0806", (2.0, 1.6), 7.2, 14.6, 90,
+     pads=[P(1, 0, -0.75, 1.4, 0.9, "SW"), P(2, 0, 0.75, 1.4, 0.9, "3V3")], desc="功率电感")
+comp("SPK", "8Ω/1W", "PAD 2P", (4.0, 2.0), 32.2, 9.4, 0,
+     pads=[P(1, -1.2, 0, 1.2, 1.2, "SPK_P"), P(2, 1.2, 0, 1.2, 1.2, "SPK_N")], desc="扬声器焊盘")
+
+# ---------------------------------------------------------------- 阻容
+def R0402(ref, val, x, y, rot, n1, n2, kind="R"):
+    comp(ref, val, "0402", (1.0, 0.5), x, y, rot,
+         pads=[P(1, -0.45, 0, 0.5, 0.6, n1), P(2, 0.45, 0, 0.5, 0.6, n2)])
+
+
+def C0402(ref, val, x, y, rot, n1, n2):
+    R0402(ref, val, x, y, rot, n1, n2, "C")
+
+
+R0402("R1", "4.7k", 21.0, 20.2, 0, "3V3", "I2C_SDA")
+R0402("R2", "4.7k", 21.0, 19.0, 0, "3V3", "I2C_SCL")
+R0402("R3", "10k", 16.6, 18.4, 90, "3V3", "EMMC_CMD")
+R0402("R4", "10k", 16.6, 17.4, 90, "3V3", "EMMC_D0")
+R0402("R5", "10k", 16.6, 16.4, 90, "3V3", "EMMC_D1")
+R0402("R6", "10k", 22.0, 15.4, 0, "3V3", "BOOT_BTN")
+R0402("R7", "1k", 16.4, 14.6, 0, "LED_R", "3V3")
+R0402("R8", "1k", 18.4, 14.6, 0, "LED_G", "3V3")
+R0402("R9", "22R", 13.6, 8.6, 90, "USB_DP", "USB_DP_S")
+R0402("R10", "22R", 12.4, 8.6, 90, "USB_DM", "USB_DM_S")
+R0402("R11", "33R", 17.6, 29.6, 0, "CAM_XCLK", "CAM_XCLK")
+R0402("R12", "22R", 18.6, 30.4, 0, "CAM_PCLK", "CAM_PCLK")
+R0402("R13", "2.2k", 3.2, 17.6, 90, "ISET", "GND")
+R0402("R14", "10k", 3.2, 12.0, 90, "ILIM", "GND")
+R0402("R15", "10k", 6.6, 18.4, 0, "3V3", "NTC")
+R0402("R16", "10k", 6.6, 17.0, 0, "NTC", "GND")
+R0402("R17", "100k", 8.6, 8.6, 0, "VBUS", "CC1")
+R0402("R18", "5.1k", 11.4, 7.2, 0, "CC2", "GND")
+R0402("R19", "10k", 2.4, 26.4, 0, "CHIP_PU", "3V3")
+C0402("C1", "1uF", 4.9, 18.4, 0, "VBAT", "GND")
+C0402("C2", "1uF", 3.6, 15.0, 0, "VBUS", "GND")
+C0402("C3", "22uF", 6.2, 15.4, 0, "VBAT", "GND")
+C0402("C4", "10uF", 6.2, 12.8, 0, "3V3", "GND")
+C0402("C5", "100nF", 6.2, 11.4, 0, "3V3", "GND")
+C0402("C6", "100nF", 10.4, 25.6, 0, "3V3", "GND")
+C0402("C7", "100nF", 10.4, 24.4, 0, "3V3", "GND")
+C0402("C8", "1uF", 16.4, 25.6, 0, "3V3", "GND")
+C0402("C9", "100nF", 18.2, 25.6, 0, "3V3", "GND")
+C0402("C10", "100nF", 20.6, 26.4, 0, "3V3", "GND")
+C0402("C11", "1uF", 20.6, 25.2, 0, "3V3", "GND")
+C0402("C12", "2.2uF", 26.2, 16.2, 0, "VBAT", "GND")
+C0402("C13", "100nF", 28.2, 16.2, 0, "VBAT", "GND")
+C0402("C14", "1uF", 32.3, 15.6, 0, "3V3", "GND")
+C0402("C15", "100nF", 30.0, 15.6, 0, "3V3", "GND")
+C0402("C16", "1uF", 20.4, 15.4, 0, "3V3", "GND")
+C0402("C17", "100nF", 19.0, 15.4, 0, "3V3", "GND")
+C0402("C18", "10uF", 34.0, 12.2, 90, "3V3", "GND")
+C0402("C19", "1uF", 26.2, 10.6, 0, "3V3", "GND")
+C0402("C20", "100nF", 26.2, 9.2, 0, "3V3", "GND")
+C0402("C21", "1uF", 23.2, 26.2, 0, "3V3", "GND")
+C0402("C22", "100nF", 23.2, 27.4, 0, "3V3", "GND")
+C0402("C23", "10pF", 8.6, 19.2, 270, "RF_50", "GND")
+C0402("C24", "1.5pF", 5.9, 19.2, 270, "RF_50_M", "GND")
+L2 = comp("L2", "3.9nH", "0402", (1.0, 0.5), 7.4, 21.0, 180,
+          pads=[P(1, -0.45, 0, 0.5, 0.6, "RF_50"), P(2, 0.45, 0, 0.5, 0.6, "RF_50_M")], desc="π 匹配")
+R0402("R20", "0R", 4.7, 21.0, 180, "RF_50_M", "RF_ANT")
+
+# 测试点
+for i, (nm, x, y) in enumerate([("TP1", 24.1, 5.0), ("TP2", 25.5, 5.0), ("TP3", 26.9, 5.0),
+                                ("TP4", 28.3, 5.0)]):
+    comp(nm, "TP", "TP 1.0", (1.0, 1.0), x, y, 0,
+         pads=[P(1, 0, 0, 1.0, 1.0, ["3V3", "GND", "VBAT", "UART_TX"][i], "", "circ")],
+         desc="测试点")
+
+
+# ---------------------------------------------------------------- 电源键补丁（V1.2）
+comp("Q1", "AO3401A", "SOT-23", (2.9, 1.3), 3.2, 2.6, 0,
+     pads=[P(1, -0.95, -0.6, 0.6, 0.7, "PWR_GATE", "G"),
+           P(2, 0.95, -0.6, 0.6, 0.7, "VBAT", "S"),
+           P(3, 0, 0.6, 0.6, 0.7, "VSYS", "D")], desc="P-MOS 高侧开关（电源键）")
+R0402("R30", "100k", 6.4, 2.0, 0, "VBAT", "PWR_GATE")
+# R31 在 V1.3 换成隔离二极管 D5：阳极栅极、阴极 PWR_KEY，内部上拉可检测按键
+comp("D5", "开关二极管 0402", "0402", (1.0, 0.5), 6.4, 3.6, 0,
+     pads=[P(1, -0.45, 0, 0.5, 0.6, "PWR_KEY"), P(2, 0.45, 0, 0.5, 0.6, "PWR_GATE")],
+     desc="电源键隔离二极管（阳极栅极 / 阴极 PWR_KEY）")
+R0402("R32", "10k", 6.4, 5.0, 0, "PWR_GATE", "PWR_HOLD")
+R0402("R36", "100k", 22.8, 18.4, 0, "3V3", "EMMC_RST")
+R0402("R37", "100k", 22.8, 17.2, 0, "3V3", "IOX_INT")
+C0402("C25", "1uF", 3.0, 5.4, 0, "VSYS", "GND")
+C0402("C26", "1uF", 2.4, 28.6, 0, "CHIP_PU", "GND")
+comp("TP5", "TP", "TP 1.0", (1.0, 1.0), 2.6, 33.0, 0,
+     pads=[P(1, 0, 0, 1.0, 1.0, "BOOT_BTN", "", "circ")], desc="BOOT 测试点（IO0，移出射频净空）")
+
+
+def netlist():
+    nets = {}
+    for c in C.values():
+        for p in c["pads"]:
+            if p["net"]:
+                nets.setdefault(p["net"], []).append((c["ref"], p["n"]))
+    return nets
+
+
+if __name__ == "__main__":
+    nets = netlist()
+    print("器件", len(C), "焊盘", sum(len(c["pads"]) for c in C.values()), "网络", len(nets))
+    big = sorted(nets.items(), key=lambda kv: -len(kv[1]))[:8]
+    for k, v in big:
+        print(k, len(v))

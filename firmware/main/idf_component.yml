@@ -1,0 +1,5 @@
+## Butler M35 依赖：摄像头驱动（OV2640 + DVP）
+## idf.py build 时会自动拉取到 managed_components/
+dependencies:
+  espressif/esp32-camera: "^2.0.15"
+  idf: ">=5.1"

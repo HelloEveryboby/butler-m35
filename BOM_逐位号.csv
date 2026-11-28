@@ -1,0 +1,83 @@
+﻿位号,型号/规格,封装,面,焊盘数,说明
+U1,ESP32-S3R8,QFN-56 7x7,top,57,双核 LX7 240MHz / 8MB PSRAM / Wi-Fi+BLE5
+U2,W25Q128JVUXIQ,USON-8 4x3,top,8,16MB QSPI Flash
+Y1,40MHz,3225,top,4,40MHz ±10ppm 8pF
+U3,KLMBG1REWF-B04P,BGA-153 11.5x13,top,144,32GB eMMC5.1
+J1,FH12-24S-0.5SH,FPC-24P 0.5mm,top,26,OV2640 模组排线
+U4,ICS-43434,LGA 3.5x2.65,top,8,I2S 24bit 数字麦克风
+U5,MAX98357AETE+T,TQFN-16 3x3,top,17,I2S 3.2W 数字功放
+U6,AW9523B,QFN-24 4x4,top,25,16 路 PWM/GPIO，I2C
+U7,LIS2DW12,LGA-12 2x2,top,8,3 轴加速度计 1.6µA
+U8,BQ25100,WCSP-9 1.6x2.1,top,9,500mA 线性充电，带 NTC
+U10,TPS62840,SOT-563,top,6,3.3V/750mA 同步降压
+U9,MAX17048,TDFN-8 2x2,top,8,I2C 电量计
+U11,USBLC6-2SC6,SOT-23-6,top,6,USB D± ESD
+J2,USB-C 16P,USB-C 母座,top,18,充电 + USB2.0 + 烧录
+J3,JST-SH 1.25 2P,SMD 4.2x2.8,top,4,电池座，带 NTC
+SW1,TACT-SIDE 3.5x2.7,TACT-SIDE 3.5x2.7,top,2,主按键（右侧按，贴右壁）
+SW2,TACT-SIDE 3.5x2.7,TACT-SIDE 3.5x2.7,top,2,电源键（右侧按，接 P-MOS 自锁 + IO35 检测）
+D1,双色 LED 0402,0402-4P,top,4,红/绿 状态灯（灯带中段）
+D2,白光 LED 0402,0402,top,2,灯带白光 LED（AW9523B P1 恒流下沉）
+D3,白光 LED 0402,0402,top,2,灯带白光 LED（AW9523B P1 恒流下沉）
+D4,白光 LED 0402,0402,top,2,灯带白光 LED（AW9523B P1 恒流下沉）
+A1,2450AT18A100,芯片天线 3.2x1.6,top,2,2.4GHz 天线（V1.3 移到左壁中部，靠近 U1 射频脚）
+L1,2.2uH,0806,top,2,功率电感
+SPK,8Ω/1W,PAD 2P,top,2,扬声器焊盘
+R1,4.7k,0402,top,2,
+R2,4.7k,0402,top,2,
+R3,10k,0402,top,2,
+R4,10k,0402,top,2,
+R5,10k,0402,top,2,
+R6,10k,0402,top,2,
+R7,1k,0402,top,2,
+R8,1k,0402,top,2,
+R9,22R,0402,top,2,
+R10,22R,0402,top,2,
+R11,33R,0402,top,2,
+R12,22R,0402,top,2,
+R13,2.2k,0402,top,2,
+R14,10k,0402,top,2,
+R15,10k,0402,top,2,
+R16,10k,0402,top,2,
+R17,100k,0402,top,2,
+R18,5.1k,0402,top,2,
+R19,10k,0402,top,2,
+C1,1uF,0402,top,2,
+C2,1uF,0402,top,2,
+C3,22uF,0402,top,2,
+C4,10uF,0402,top,2,
+C5,100nF,0402,top,2,
+C6,100nF,0402,top,2,
+C7,100nF,0402,top,2,
+C8,1uF,0402,top,2,
+C9,100nF,0402,top,2,
+C10,100nF,0402,top,2,
+C11,1uF,0402,top,2,
+C12,2.2uF,0402,top,2,
+C13,100nF,0402,top,2,
+C14,1uF,0402,top,2,
+C15,100nF,0402,top,2,
+C16,1uF,0402,top,2,
+C17,100nF,0402,top,2,
+C18,10uF,0402,top,2,
+C19,1uF,0402,top,2,
+C20,100nF,0402,top,2,
+C21,1uF,0402,top,2,
+C22,100nF,0402,top,2,
+C23,10pF,0402,top,2,
+C24,1.5pF,0402,top,2,
+L2,3.9nH,0402,top,2,π 匹配
+R20,0R,0402,top,2,
+TP1,TP,TP 1.0,top,1,测试点
+TP2,TP,TP 1.0,top,1,测试点
+TP3,TP,TP 1.0,top,1,测试点
+TP4,TP,TP 1.0,top,1,测试点
+Q1,AO3401A,SOT-23,top,3,P-MOS 高侧开关（电源键）
+R30,100k,0402,top,2,
+D5,开关二极管 0402,0402,top,2,电源键隔离二极管（阳极栅极 / 阴极 PWR_KEY）
+R32,10k,0402,top,2,
+R36,100k,0402,top,2,
+R37,100k,0402,top,2,
+C25,1uF,0402,top,2,
+C26,1uF,0402,top,2,
+TP5,TP,TP 1.0,top,1,BOOT 测试点（IO0，移出射频净空）
