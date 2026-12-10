@@ -362,24 +362,45 @@ ORDER = ["VSYS", "VBAT", "SW", "NTC", "PWR_GATE", "PWR_HOLD", "PWR_KEY", "EMMC_R
 
 if __name__ == "__main__":
     t0 = time.time()
-    # 宽网络先走（需要连续通道）；其余按焊盘数从多到少，避免多分支网络被
-    # 先布的单段网络切断关键入口。
-    sig = [n for n in ORDER if n in NETS and n not in PLANE and n in WIDE]
+    # 候选顺序：ORDER 中存在的信号网 + 其余按焊盘数降序（仅作同难度内的次级排序）
+    sig = [n for n in ORDER if n in NETS and n not in PLANE]
     sig += sorted((n for n in NETS if n not in PLANE and n not in sig),
                   key=lambda n: (-len(NETS[n]), n))
-    fail = sig[:]
+    sig = list(dict.fromkeys(sig))          # 去重保序
+
+    def probe(n):
+        """空板上探测该网能布通的最低 level（0/1/2）；都不通返回 None。
+        只计算不提交，不污染 occ 网格，因此各网探测相互独立。"""
+        for lvl in (0, 1, 2):
+            ok, *_ = do_net(n, lvl)
+            if ok:
+                return lvl
+        return None
+
+    print("探测各网络最低可布 level ...", flush=True)
+    minlevel = {n: probe(n) for n in sig}
+    impossible = [n for n, l in minlevel.items() if l is None]
+    print("探测完成 耗时", round(time.time() - t0, 1),
+          "不可布", len(impossible), impossible[:20], flush=True)
+
+    # 最难（所需最低 level 最高）的先布，优先抢占空板通道；同难度按 sig 顺序。
+    # 某网在后续被已布铜箔挡住时，从其最低 level 起逐级放宽到 2。
+    ordered = sorted((n for n in sig if minlevel[n] is not None),
+                     key=lambda n: (-minlevel[n], sig.index(n)))
     levels = {}
-    for level in (0, 1, 2):
-        nxt = []
-        for n in fail:
+    routed = 0
+    for n in ordered:
+        for level in range(minlevel[n], 3):
             ok, segs, vias, extra = do_net(n, level)
             if ok:
                 commit(n, segs, vias, extra_vias=extra)
                 levels[n] = level
-            else:
-                nxt.append(n)
-        print("level", level, "剩余失败", len(nxt), nxt[:12], "耗时", round(time.time() - t0, 1))
-        fail = nxt
+                routed += 1
+                break
+        if routed % 10 == 0:
+            print("已布", routed, "/", len(ordered), "耗时",
+                  round(time.time() - t0, 1), flush=True)
+    fail = [n for n in sig if n not in levels]
     json.dump(dict(segs=[[s[0], s[1]] + [round(v, 3) for v in s[2:]] for s in SEGS],
                    vias=[[round(v[0], 3), round(v[1], 3), v[2]] for v in VIAS],
                    levels=levels),
