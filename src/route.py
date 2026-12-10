@@ -467,13 +467,16 @@ if __name__ == "__main__":
                 return True
         return False
 
-    # 拆线重布：对失败网用 level 3 诊断找出挡路的已布网，拆掉少量（≤3 条走线最少的）
-    # 后先布失败网、再补回拆掉的网；无改进则提前停止。
-    RIPUP_ROUNDS = 5
+    # 拆线重布：对失败网用 level 3 诊断找出挡路的已布网，拆掉少量后先布失败网再补回。
+    # level 0/1 不可能比 level 2 更容易成功，因此重布直接尝试 level 2，避免重复搜索。
+    # 允许失败集合在轮次间交换；仅在结果完全不变时提前停止，并始终保留历史最好状态。
+    RIPUP_ROUNDS = 8
+    best_count = len(fail)
+    best_state = (list(SEGS), list(VIAS), dict(levels), list(fail))
     for rnd in range(1, RIPUP_ROUNDS + 1):
         if not fail:
             break
-        prev_fail = len(fail)
+        previous = list(fail)
         print("rip-up round", rnd, "待布", len(fail), flush=True)
         still = []
         for n in fail:
@@ -483,26 +486,37 @@ if __name__ == "__main__":
                 blockers = [b for b, _ in scan_crossings(segs3, n) if b in levels]
             if not blockers:
                 still.append(n)
+                print("  ", n, "无可拆挡路网", flush=True)
                 continue
-            rip = sorted(blockers, key=lambda b: sum(1 for s in SEGS if s[0] == b))[:3]
+            rip = sorted(blockers, key=lambda b: sum(1 for s in SEGS if s[0] == b))[:6]
             SEGS[:] = [s for s in SEGS if s[0] not in rip]
             VIAS[:] = [v for v in VIAS if v[2] not in rip]
             for b in rip:
                 levels.pop(b, None)
             rebuild_grids()
-            if try_route(n, minlevel.get(n, 0)):
+            if try_route(n, 2):
+                print("  ", n, "布通，补布", rip, flush=True)
                 for b in rip:
-                    if not try_route(b):
+                    if not try_route(b, 2):
                         still.append(b)
             else:
                 for b in rip:
-                    try_route(b)
+                    if not try_route(b, 2):
+                        still.append(b)
                 still.append(n)
         fail = list(dict.fromkeys(still))
-        print("round", rnd, "结束 剩余失败", len(fail), fail[:20],
+        if len(fail) < best_count:
+            best_count = len(fail)
+            best_state = (list(SEGS), list(VIAS), dict(levels), list(fail))
+        print("round", rnd, "结束 剩余失败", len(fail), fail,
               "耗时", round(time.time() - t0, 1), flush=True)
-        if len(fail) >= prev_fail:
+        if fail == previous:
             break
+    if len(fail) > best_count:
+        SEGS[:], VIAS[:], levels, fail = best_state
+        levels = dict(levels)
+        rebuild_grids()
+    fail = [n for n in sig if n not in levels]
 
     json.dump(dict(segs=[[s[0], s[1]] + [round(v, 3) for v in s[2:]] for s in SEGS],
                    vias=[[round(v[0], 3), round(v[1], 3), v[2]] for v in VIAS],
