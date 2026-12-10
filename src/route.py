@@ -323,19 +323,26 @@ def rebuild_grids():
 
 
 def scan_crossings(segs, net):
-    """沿 segs 半栅格采样，统计穿过了哪些异网的已布铜箔，返回 [(net, count)] 降序。"""
+    """按实际线宽扫描铜带，统计附近/穿越的异网，返回 [(net, count)] 降序。"""
     from collections import Counter
     nid = NID[net]
     cnt = Counter()
     for (n, L, ax, ay, bx, by, w) in segs:
+        # level 2 的 PHYS 同样按 w/2 + 1 栅格膨胀；只查中心线会漏掉宽线近旁阻挡。
+        r = int(math.ceil((w / 2 + G) / G))
         steps = max(1, int(round(max(abs(bx - ax), abs(by - ay)) / (G * 0.5))))
         for s in range(steps + 1):
             t = s / steps
             gx, gy = ix(ax + (bx - ax) * t), ix(ay + (by - ay) * t)
-            if 0 <= gx < N and 0 <= gy < N:
-                v = int(occ[L, gy, gx])
-                if v > 0 and v != nid and v in NETS_BY_ID:
-                    cnt[NETS_BY_ID[v]] += 1
+            for dy in range(-r, r + 1):
+                for dx in range(-r, r + 1):
+                    if dx * dx + dy * dy > r * r:
+                        continue
+                    xx, yy = gx + dx, gy + dy
+                    if 0 <= xx < N and 0 <= yy < N:
+                        v = int(occ[L, yy, xx])
+                        if v > 0 and v != nid and v in NETS_BY_ID:
+                            cnt[NETS_BY_ID[v]] += 1
     return cnt.most_common()
 
 
@@ -424,38 +431,48 @@ if __name__ == "__main__":
                   key=lambda n: (-len(NETS[n]), n))
     sig = list(dict.fromkeys(sig))          # 去重保序
 
-    def probe(n):
-        """空板上探测该网能布通的最低 level（0/1/2）；都不通返回 None。
-        只计算不提交，不污染 occ 网格，因此各网探测相互独立。"""
-        for lvl in (0, 1, 2):
-            ok, *_ = do_net(n, lvl)
-            if ok:
-                return lvl
-        return None
-
-    print("探测各网络最低可布 level ...", flush=True)
-    minlevel = {n: probe(n) for n in sig}
-    impossible = [n for n, l in minlevel.items() if l is None]
-    print("探测完成 耗时", round(time.time() - t0, 1),
-          "不可布", len(impossible), impossible[:20], flush=True)
-
-    # 最难（所需最低 level 最高）的先布，优先抢占空板通道；同难度按 sig 顺序。
-    # 某网在后续被已布铜箔挡住时，从其最低 level 起逐级放宽到 2。
-    ordered = sorted((n for n in sig if minlevel[n] is not None),
-                     key=lambda n: (-minlevel[n], sig.index(n)))
     levels = {}
-    routed = 0
-    for n in ordered:
-        for level in range(minlevel[n], 3):
-            ok, segs, vias, extra = do_net(n, level)
-            if ok:
-                commit(n, segs, vias, extra_vias=extra)
-                levels[n] = level
-                routed += 1
-                break
-        if routed % 10 == 0:
-            print("已布", routed, "/", len(ordered), "耗时",
-                  round(time.time() - t0, 1), flush=True)
+    if "--resume" in sys.argv:
+        # 从上次结果续跑：SEGS/VIAS 条目均带网络名，可完整重建占用栅格。
+        saved = json.load(open("routes.json"))
+        SEGS[:] = [tuple(s) for s in saved["segs"]]
+        VIAS[:] = [tuple(v) for v in saved["vias"]]
+        levels = dict(saved["levels"])
+        rebuild_grids()
+        print("续跑：已布", len(levels), "条；待布",
+              len([n for n in sig if n not in levels]), flush=True)
+    else:
+        def probe(n):
+            """空板上探测该网能布通的最低 level（0/1/2）；都不通返回 None。
+            只计算不提交，不污染 occ 网格，因此各网探测相互独立。"""
+            for lvl in (0, 1, 2):
+                ok, *_ = do_net(n, lvl)
+                if ok:
+                    return lvl
+            return None
+
+        print("探测各网络最低可布 level ...", flush=True)
+        minlevel = {n: probe(n) for n in sig}
+        impossible = [n for n, l in minlevel.items() if l is None]
+        print("探测完成 耗时", round(time.time() - t0, 1),
+              "不可布", len(impossible), impossible[:20], flush=True)
+
+        # 最难（所需最低 level 最高）的先布，优先抢占空板通道；同难度按 sig 顺序。
+        # 某网在后续被已布铜箔挡住时，从其最低 level 起逐级放宽到 2。
+        ordered = sorted((n for n in sig if minlevel[n] is not None),
+                         key=lambda n: (-minlevel[n], sig.index(n)))
+        routed = 0
+        for n in ordered:
+            for level in range(minlevel[n], 3):
+                ok, segs, vias, extra = do_net(n, level)
+                if ok:
+                    commit(n, segs, vias, extra_vias=extra)
+                    levels[n] = level
+                    routed += 1
+                    break
+            if routed % 10 == 0:
+                print("已布", routed, "/", len(ordered), "耗时",
+                      round(time.time() - t0, 1), flush=True)
     fail = [n for n in sig if n not in levels]
 
     def try_route(n, lo=0):
