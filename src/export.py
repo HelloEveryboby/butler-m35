@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """导出：KiCad 工程、Gerber、钻孔、网表、坐标文件"""
-import json, math, os, uuid
+import json, math, os, sys, uuid
 import board as B
 
 R = json.load(open("routes.json"))
@@ -9,6 +9,18 @@ OUT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 NETS = sorted({p["net"] for p in B.all_pads() if p["net"]})
 NID = {n: i + 1 for i, n in enumerate(NETS)}
+
+# Fail-fast：导出前确认所有非平面网络都已布线，避免拿着半成品 routes.json
+# 产出看似完整、实则断线的 PCB / Gerber。平面 GND / 3V3 由 zones 填充，不在这里查。
+_PLANE = {"GND", "3V3"}
+_expected = {p["net"] for p in B.all_pads() if p["net"] and p["net"] not in _PLANE}
+_missing = sorted(_expected - set(R.get("levels", {})))
+if _missing:
+    sys.stderr.write(
+        f"[export] 阻断：{len(_missing)} 个非平面网络未布线，拒绝导出："
+        + ",".join(_missing) + "\n"
+    )
+    sys.exit(1)
 
 
 def ky(y):

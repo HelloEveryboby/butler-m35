@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """网格布线：0.05mm 栅格 / 8 方向 A* / 双层 F.Cu + B.Cu / 过孔 0.2-0.1"""
-import heapq, json, math, time
+import heapq, json, math, sys, time
 import numpy as np
 import board as B
 
@@ -387,3 +387,7 @@ if __name__ == "__main__":
     print("线段", len(SEGS), "过孔", len(VIAS), "总耗时", round(time.time() - t0, 1))
     lv2 = sorted(n for n, l in levels.items() if l == 2)
     print("level 2 网络", len(lv2), lv2)
+    if fail:
+        print("未布通网络", len(fail), fail)
+        print("routes.json 已写出供诊断；export.py 会拒绝导出断线 Gerber，make 将在此停止")
+        sys.exit(1)
