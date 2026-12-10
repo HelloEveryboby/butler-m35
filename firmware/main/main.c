@@ -13,6 +13,7 @@
 #include "power.h"
 #include "power_key.h"
 #include "provision.h"
+#include "record_guard.h"
 #include "storage.h"
 #include "ui.h"
 #include "uploader.h"
@@ -21,9 +22,12 @@
 #include <driver/gpio.h>
 #include <esp_log.h>
 #include <esp_system.h>
+#include <stdint.h>
+#include <stddef.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <nvs_flash.h>
+#include <unistd.h>
 
 static const char *TAG = "main";
 
@@ -32,6 +36,17 @@ typedef enum { ST_IDLE, ST_RECORD, ST_PLAY, ST_FAULT } app_state_t;
 static volatile app_state_t s_state = ST_IDLE;
 static volatile bool s_record_req = false;
 static volatile bool s_play_req = false;
+
+/* 任务存活标记：防止重复创建录音/播放任务，也用于创建失败回滚状态 */
+static volatile bool s_record_active = false;
+static volatile bool s_play_active = false;
+/* 录音任务代次：每起一轮 +1，收尾时只清自己这一轮的请求，不误杀下一轮 */
+static volatile uint32_t s_record_gen = 0;
+/* 仅“低电”进入的 FAULT 可自动恢复；存储挂载失败等故障保持 FAULT */
+static volatile bool s_low_power_fault = false;
+
+static void record_task(void *arg);
+static void play_task(void *arg);
 
 /* 主键短按/双击判定 */
 static bool s_short_armed = false;
@@ -54,6 +69,8 @@ static int record_one_chunk(uint32_t *seq_out)
     static int16_t pcm[APP_FRAME_SAMPLES];
     uint32_t written = 0;
     uint32_t target = APP_CHUNK_SAMPLES;
+    rg_read_guard_t guard;
+    rg_read_guard_init(&guard, APP_AUDIO_READ_MAX_FAILS);
 
     while (written < target) {
         if (!s_record_req) break;                  // 按键停止
@@ -63,7 +80,16 @@ static int record_one_chunk(uint32_t *seq_out)
         }
 
         int frames = audio_read_raw(raw, APP_FRAME_SAMPLES, 100);
-        if (frames <= 0) continue;
+        if (!rg_read_guard_note(&guard, frames)) {
+            ESP_LOGW(TAG, "audio read stalled %d times, abort chunk",
+                     APP_AUDIO_READ_MAX_FAILS);
+            break;
+        }
+        if (frames <= 0) {
+            /* 读不到数据：退避一小段，避免忙等占满 CPU */
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
 
         pcm_s32x24_to_s16(raw, pcm, (size_t)frames);
         size_t n = fwrite(pcm, sizeof(int16_t), (size_t)frames, fp);
@@ -80,14 +106,24 @@ static int record_one_chunk(uint32_t *seq_out)
     wav_patch_size(fp, (uint32_t)(data_bytes > 0 ? data_bytes : 0));
     fclose(fp);
 
+    if (rg_chunk_is_empty((uint32_t)(data_bytes > 0 ? data_bytes : 0))) {
+        /* 空分片：删掉文件，免得上传线程一直把它当成待传分片 */
+        unlink(path);
+        ESP_LOGW(TAG, "chunk %05lu empty, removed", (unsigned long)seq);
+        *seq_out = seq;
+        return -1;
+    }
+
     *seq_out = seq;
     ESP_LOGI(TAG, "chunk %05lu closed, %ld B (%.1f s)", (unsigned long)seq,
              data_bytes, (double)written / APP_SAMPLE_RATE);
-    return data_bytes > 0 ? 0 : -1;
+    return 0;
 }
 
 static void record_task(void *arg)
 {
+    uint32_t my_gen = (uint32_t)(uintptr_t)arg;
+    s_record_active = true;
     audio_rx_enable(true);
     ui_led_pattern(1);                            // 绿灯常亮 = 正在录
     ui_bar_pattern(1);                            // 三颗白光全亮
@@ -96,17 +132,57 @@ static void record_task(void *arg)
         uint32_t seq = 0;
         if (record_one_chunk(&seq) != 0) break;
         storage_reclaim();
-        if (!net_connected()) {
-            /* 离线时灯换成慢闪，提示“在攒着” */
-            ui_led_pattern(4);
-        }
+        /* 离线切呼吸攒片；恢复联网后切回录音常亮，不能一直挂在离线灯效上 */
+        ui_led_pattern(rg_record_light(net_connected()));
+        if (net_connected()) ui_bar_pattern(1);
     }
 
     audio_rx_enable(false);
     ui_led_pattern(0);
     ui_bar_pattern(2);
-    s_state = ST_IDLE;
+    /* 只有仍是最新一轮时才清请求/回 IDLE；已有新一轮则留给它收尾 */
+    if (s_record_gen == my_gen) {
+        s_record_req = false;
+        s_state = ST_IDLE;
+    }
+    s_record_active = false;
     vTaskDelete(NULL);
+}
+
+/* 起录音任务：重复调用时直接返回 false；创建失败回滚状态，避免状态机卡死 */
+static bool spawn_record_task(void)
+{
+    if (s_record_active) return false;
+    s_record_active = true;
+    s_record_req = true;
+    s_state = ST_RECORD;
+    s_record_gen++;
+    if (xTaskCreate(record_task, "record", 4096, (void *)(uintptr_t)s_record_gen,
+                    5, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "record task create failed");
+        s_record_active = false;
+        s_record_req = false;
+        s_state = ST_IDLE;
+        ui_led_pattern(0);
+        ui_bar_pattern(2);
+        return false;
+    }
+    return true;
+}
+
+/* 起播放任务：同上，防止重复创建与失败后卡在 PLAY */
+static bool spawn_play_task(void)
+{
+    if (s_play_active) return false;
+    s_play_active = true;
+    s_state = ST_PLAY;
+    if (xTaskCreate(play_task, "play", 4096, NULL, 4, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "play task create failed");
+        s_play_active = false;
+        s_state = ST_IDLE;
+        return false;
+    }
+    return true;
 }
 
 /* ---------------- 上传：一直挂着，有分片就发 ---------------- */
@@ -128,6 +204,7 @@ static void upload_task(void *arg)
 /* ---------------- 播放 ---------------- */
 static void play_task(void *arg)
 {
+    s_play_active = true;
     s_state = ST_PLAY;
     ui_led_pattern(1);
     ui_bar_pattern(4);                            // 只亮中段 = 正在说话
@@ -135,6 +212,7 @@ static void play_task(void *arg)
     ui_led_pattern(0);
     ui_bar_pattern(2);
     s_play_req = false;
+    s_play_active = false;
     s_state = ST_IDLE;
     vTaskDelete(NULL);
 }
@@ -147,20 +225,35 @@ static void sensor_task(void *arg)
     uint32_t tick = 0;
 
     while (true) {
-        /* V1.3：优先等 INT1 数据就绪；没有中断线时按 100 ms 轮询 */
+        /* imu_wait_event：返回 0 = 就绪事件，1 = 超时，-1 = 中断不可用 */
         int ev = imu_wait_event(IMU_POLL_MS);
         imu_read(&s);
         if (imu_shaken()) {
             ESP_LOGI(TAG, "shake: x=%d y=%d z=%d", s.x, s.y, s.z);
         }
-        if (ev != 0) vTaskDelay(pdMS_TO_TICKS(IMU_POLL_MS));
-        else vTaskDelay(pdMS_TO_TICKS(IMU_POLL_MS - 10));
+        /* 就绪事件：尽快再读一帧；超时/无中断：按整周期轮询兜底 */
+        if (ev == 0) {
+            vTaskDelay(pdMS_TO_TICKS(IMU_POLL_MS - 10));
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(IMU_POLL_MS));
+        }
 
         tick += IMU_POLL_MS;
         if (tick >= POWER_POLL_MS) {
             tick = 0;
             power_read(&p);
+
+            if (s_low_power_fault &&
+                rg_should_recover_fault(p.soc_percent, p.charging,
+                                        APP_FAULT_RECOVER_SOC)) {
+                s_low_power_fault = false;
+                s_state = ST_IDLE;
+                ESP_LOGI(TAG, "power restored, back to idle");
+                ui_led_pattern(0);
+                ui_bar_pattern(2);
+            }
             if (p.soc_percent && p.soc_percent < 5 && !p.charging) {
+                s_low_power_fault = true;
                 s_state = ST_FAULT;
                 ui_led_pattern(3);
                 ui_bar_pattern(0);
@@ -181,9 +274,7 @@ static void ui_task(void *arg)
             if (s_short_armed && (now - s_short_ms) <= 600) {   // 双击 = 听主机回复
                 s_short_armed = false;
                 if (s_state == ST_IDLE) {
-                    s_state = ST_PLAY;
-                    xTaskCreate(play_task, "play", 4096, NULL, 4, NULL);
-                    ESP_LOGI(TAG, "play reply");
+                    if (spawn_play_task()) ESP_LOGI(TAG, "play reply");
                 }
             } else {                                            // 单按 → 600ms 后执行录音切换
                 s_short_armed = true;
@@ -198,10 +289,7 @@ static void ui_task(void *arg)
                     s_record_req = false;
                     ESP_LOGI(TAG, "record stop");
                 } else if (s_state != ST_FAULT) {
-                    s_record_req = true;
-                    s_state = ST_RECORD;
-                    xTaskCreate(record_task, "record", 4096, NULL, 5, NULL);
-                    ESP_LOGI(TAG, "record start");
+                    if (spawn_record_task()) ESP_LOGI(TAG, "record start");
                 }
             }
         }
@@ -228,10 +316,7 @@ static void ui_task(void *arg)
             break;
         case PWR_KEY_LONG:                          // 按住 1.5 s = 打开 AI 接收
             if (s_state == ST_IDLE) {
-                s_record_req = true;
-                s_state = ST_RECORD;
-                xTaskCreate(record_task, "record", 4096, NULL, 5, NULL);
-                ESP_LOGI(TAG, "AI receive start");
+                if (spawn_record_task()) ESP_LOGI(TAG, "AI receive start");
             }
             break;
         case PWR_KEY_RELEASE:                       // 松手 = 停止录音并上传
@@ -293,7 +378,9 @@ void app_main(void)
 
     uploader_init();
     console_start();                               // USB：wifi/host/prov/ota/ir/nfc/info
-    xTaskCreate(ui_task, "ui", 4096, NULL, 3, NULL); // 联网等待期间也响应电源键
+    if (xTaskCreate(ui_task, "ui", 4096, NULL, 3, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "ui task create failed");
+    }
     bool prov_mode = false;
     if (net_start() != 0) {
         ESP_LOGW(TAG, "no Wi-Fi config, starting SoftAP provisioning");
@@ -310,8 +397,12 @@ void app_main(void)
     ESP_LOGI(TAG, "ip=%s prov=%d state=%d free heap=%lu", net_ip(), (int)prov_mode,
              (int)s_state, (unsigned long)esp_get_free_heap_size());
 
-    xTaskCreate(upload_task, "upload", 6144, NULL, 4, NULL);
-    xTaskCreate(sensor_task, "sensor", 3072, NULL, 2, NULL);
+    if (xTaskCreate(upload_task, "upload", 6144, NULL, 4, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "upload task create failed");
+    }
+    if (xTaskCreate(sensor_task, "sensor", 3072, NULL, 2, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "sensor task create failed");
+    }
 
     ESP_LOGI(TAG, "ready: SW1(右侧) 短按=录音开关，双击=听回复，长按=抓拍；SW2(右侧)=电源键；灯带 3 灯");
 }

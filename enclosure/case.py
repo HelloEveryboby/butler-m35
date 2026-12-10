@@ -49,8 +49,20 @@ def bx(x: float, y: float) -> tuple[float, float]:
 
 CAM = (-9.5, 12.0)
 MIC = bx(32.3, 13.4)
-LED = bx(17.2, 10.2)
-LEDS = [bx(9.0, 10.2), bx(15.0, 10.2), bx(21.0, 10.2), bx(27.0, 10.2)]   # V1.3：3 白 + 1 双色
+# 灯带位置直接从板模型取（src/model.py + placement.json 是唯一真源），
+# 免得 V2 重新摆放 LED 后外壳里的导光条还停在旧坐标。
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
+import board as _BOARD     # noqa: E402  （必须先把 src/ 加进 sys.path）
+
+
+def led_xy(ref: str) -> tuple[float, float]:
+    c = _BOARD.M.C[ref]
+    return bx(c["cx"], c["cy"])
+
+
+LEDS = [led_xy(r) for r in ("D2", "D3", "D1", "D4")]      # V2：3 白 + 1 双色
+LED = (sum(p[0] for p in LEDS) / len(LEDS), sum(p[1] for p in LEDS) / len(LEDS))
 USBC = bx(19.0, 5.2)
 KEY1 = bx(32.9, 33.0)          # V2：避开 WROOM 模组与 eMMC
 KEY2 = bx(32.9, 30.0)
@@ -63,7 +75,7 @@ NFC_POCKET_SIZE = 29.0
 NFC_POCKET_DEPTH = 0.35       # 0.12mm FPC + 0.10mm 铁氧体 + 胶粘余量
 NFC_FEED = bx(27.0, 4.0)
 
-STRIP_LEN, STRIP_W, STRIP_AMP, STRIP_PERIOD = 22.0, 1.7, 0.9, 11.0
+STRIP_LEN, STRIP_W, STRIP_AMP, STRIP_PERIOD = 22.0, 2.2, 0.9, 11.0
 BAT_W, BAT_H = 32.0, 26.0
 
 

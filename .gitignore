@@ -4,3 +4,4 @@ __pycache__/
 firmware/test/host_test
 build/
 *.zip
+.build-docs/

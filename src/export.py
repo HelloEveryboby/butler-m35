@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """导出：KiCad 工程、Gerber、钻孔、网表、坐标文件"""
-import json, math, os, uuid
+import collections, json, math, os, uuid
 import board as B
 
 R = json.load(open("routes.json"))
@@ -30,8 +30,8 @@ def kicad(path):
     s.append('(kicad_pcb (version 20240108) (generator "pcbnew") (generator_version "8.0")')
     s.append('  (general (thickness 1.6) (legacy_teardrops no))')
     s.append('  (paper "A4")')
-    s.append('  (title_block (title "Butler M35 Wearable Node") (date "2026-11-28") '
-             '(rev "V2.0") (company "Butler / HelloEveryboby") (comment 1 "35x35mm 4-layer ESP32-S3-WROOM-1-N16R8 + IR + PN532"))')
+    s.append('  (title_block (title "Butler M35 Wearable Node") (date "2026-12-11") '
+             f'(rev "{B.M.REV}") (company "Butler / HelloEveryboby") (comment 1 "35x35mm 4-layer ESP32-S3-WROOM-1-N16R8 + IR + PN532"))')
     s.append('  (layers')
     s.append('    (0 "F.Cu" signal)')
     s.append('    (1 "In1.Cu" power)')
@@ -136,7 +136,7 @@ def kicad(path):
 # ---------------------------------------------------------------- Gerber
 class Gerber:
     def __init__(self, name):
-        self.b = [f'G04 {name} - Butler M35 V2.0*',
+        self.b = [f'G04 {name} - Butler M35 {B.M.REV}*',
                   '%FSLAX46Y46*%', '%MOMM*%', '%LPD*%', 'G01*']
         self.aps = {}
         self.n = 9
@@ -293,10 +293,36 @@ def cpl_csv(path):
     open(path, "w", encoding="utf-8").write("\n".join(rows))
 
 
+# 裸铜焊盘不是物料：测试点、喇叭焊盘只上锡，不进 BOM/坐标
+NO_PART_PKG = ("TP ", "PAD ")
+
+
+def placeable():
+    return [c for c in B.M.C.values() if not c["pkg"].startswith(NO_PART_PKG)]
+
+
+def jlc_files(bom_path, pos_path):
+    """嘉立创 SMT 两件套：BOM（按型号合并）+ 坐标。LCSC 料号留空待匹配。"""
+    groups = collections.OrderedDict()
+    for c in placeable():
+        groups.setdefault((c["value"], c["pkg"]), []).append(c["ref"])
+    with open(bom_path, "w", encoding="utf-8-sig") as f:
+        f.write("Comment,Designator,Footprint,LCSC Part #\n")
+        for (val, pkg), refs in groups.items():
+            f.write(f'"{val}","{" ".join(refs)}","{pkg}",\n')
+    with open(pos_path, "w", encoding="utf-8-sig") as f:
+        f.write("Designator,Mid X,Mid Y,Layer,Rotation\n")
+        for c in placeable():
+            side = "Top" if c["side"] == "top" else "Bottom"
+            f.write(f'{c["ref"]},{c["cx"]:.2f},{c["cy"]:.2f},{side},{c["rot"]}\n')
+    return len(groups), len(placeable())
+
+
 if __name__ == "__main__":
     d = os.path.join(OUT, "gerber")
     kicad(os.path.join(OUT, "Butler_M35_PCB.kicad_pcb"))
     gerbers(d)
     netlist_csv(os.path.join(OUT, "网表.csv"))
     cpl_csv(os.path.join(OUT, "坐标文件_CPL.csv"))
-    print("导出完成", len(NETS), "网络")
+    g, n = jlc_files(os.path.join(OUT, "嘉立创_BOM.csv"), os.path.join(OUT, "嘉立创_坐标.csv"))
+    print("导出完成", len(NETS), "网络；嘉立创 BOM", g, "组 /", n, "个贴片位号")

@@ -90,6 +90,16 @@ def main():
         "P1_6": "PN532_IRQ", "P1_7": "PWR_KEY", "INTN_NC": None}.items()))
     check("Buck 额定 3A", B.M.C["U10"]["value"] == "TPS62132RGTR")
 
+    # 固件 board_pins.h 的 PIN_* 宏 ↔ 网表：防止改了板子忘了改固件（V1.3→V2 就踩过）
+    hdr = open(os.path.join(OUT, "firmware/main/include/board_pins.h"), encoding="utf-8").read()
+    macros = dict(re.findall(r"#define\s+(PIN_[A-Z0-9_]+)\s+GPIO_NUM_(\d+)", hdr))
+    alias = {"PIN_I2S_DIN": "I2S_SD_IN", "PIN_I2S_DOUT": "I2S_SD_OUT", "PIN_BOOT": "BOOT_BTN",
+             "PIN_USB_DM": "USB_DM", "PIN_USB_DP": "USB_DP"}
+    u1_net = {p["name"]: p["net"] for p in B.M.C["U1"]["pads"]}
+    pin_bad = [(m, n, u1_net.get("IO" + n), alias.get(m, m[4:]))
+               for m, n in macros.items() if u1_net.get("IO" + n) != alias.get(m, m[4:])]
+    check(f"固件引脚宏与网表一致（{len(macros)} 个 PIN_*）", not pin_bad, str(pin_bad[:4]))
+
     # 括号平衡
     for f, txt in (("Butler_M35_PCB.kicad_sch", sch), ("Butler_M35_PCB.kicad_pcb", pcb)):
         s2 = re.sub(r'"[^"]*"', '""', txt)
@@ -155,14 +165,59 @@ def main():
           len(glob.glob(os.path.join(gdir, "*.gbr"))) == 9 and
           os.path.exists(os.path.join(gdir, "Butler_M35.drl")), "9 个 gbr + 1 个 drl")
 
+    # 制造文件交叉核对：BOM / 坐标 / 钻孔 / Gerber 与模型逐项对齐
+    placeable = {c["ref"] for c in B.M.C.values() if not c["pkg"].startswith(("TP ", "PAD "))}
+    import csv as _csv
+    with open(os.path.join(OUT, "嘉立创_BOM.csv"), encoding="utf-8-sig") as f:
+        jlc_rows = list(_csv.DictReader(f))
+    jlc_refs = set()
+    for r in jlc_rows:
+        jlc_refs |= set((r.get("Designator") or "").split())
+    check("嘉立创 BOM 覆盖全部贴片位号",
+          jlc_refs == placeable,
+          f"{len(jlc_rows)} 组 / {len(jlc_refs)} 位号；缺 {sorted(placeable - jlc_refs)[:6]} "
+          f"多 {sorted(jlc_refs - placeable)[:6]}")
+
+    with open(os.path.join(OUT, "嘉立创_坐标.csv"), encoding="utf-8-sig") as f:
+        pos_rows = list(_csv.DictReader(f))
+    pos_refs = [r["Designator"] for r in pos_rows]
+    check("嘉立创坐标与 BOM 位号一一对应",
+          set(pos_refs) == placeable and len(pos_refs) == len(placeable),
+          f"{len(pos_refs)} / {len(placeable)}")
+
+    cpl_rows = open(os.path.join(OUT, "坐标文件_CPL.csv"), encoding="utf-8").read().strip().split("\n")[1:]
+    cpl_refs = {r.split(",")[0] for r in cpl_rows}
+    check("CPL 覆盖全部器件", cpl_refs == set(B.M.C) and len(cpl_rows) == len(B.M.C),
+          f"{len(cpl_refs)} / {len(B.M.C)}")
+
+    shorts = [c["ref"] for c in B.M.C.values()
+              if len(c["pads"]) == 2 and c["pads"][0]["net"]
+              and c["pads"][0]["net"] == c["pads"][1]["net"]
+              and not c["pkg"].startswith(("TP ", "PAD "))]
+    check("串联器件两端不同网络（无隐性短接）", not shorts, str(shorts))
+
+    pad_cnt = collections.Counter(p["net"] for p in B.all_pads() if p["net"])
+    dangling = sorted(n for n, k in pad_cnt.items() if k == 1)
+    check("无单焊盘悬空网络", not dangling, str(dangling))
+
+    drl_txt = open(os.path.join(gdir, "Butler_M35.drl"), encoding="utf-8").read()
+    dias = sorted({float(m) for m in re.findall(r"T\d+C([0-9.]+)", drl_txt)})
+    check("钻孔孔径在 0.10–6.30 mm 工艺范围",
+          bool(dias) and dias[0] >= 0.10 and dias[-1] <= 6.30, str(dias))
+
+    bad_end = [os.path.basename(f) for f in sorted(glob.glob(os.path.join(gdir, "*.gbr")))
+               if not open(f, encoding="utf-8", errors="replace").read().rstrip().endswith("M02*")]
+    check("Gerber 每层都有 M02 结束符", not bad_end, str(bad_end))
+
     # 引脚映射表行数
     pm = open(os.path.join(OUT, "引脚映射表.csv"), encoding="utf-8-sig").read().strip().split("\n")
     check("引脚映射表行数", len(pm) - 1 == model_pins, f"{len(pm) - 1} / {model_pins}")
     bom = open(os.path.join(OUT, "BOM_逐位号.csv"), encoding="utf-8-sig").read().strip().split("\n")
     check("BOM 行数", len(bom) - 1 == model_refs, f"{len(bom) - 1} / {model_refs}")
 
-    lines = ["# 交付前一致性校验（V2.0）\n",
-             "由 `src/verify.py` 自动生成，包含文件交叉核对和异网铜箔几何检查；不替代 KiCad ERC/DRC。\n",
+    lines = ["# 交付前一致性校验\n",
+             "由 `src/verify.py` 自动生成：原理图 ↔ PCB ↔ Gerber ↔ 模型交叉核对，"
+             "异网铜箔几何检查，以及 BOM / 坐标 / 钻孔 / Gerber 的制造文件核对；不替代 KiCad ERC/DRC。\n",
              "| 检查项 | 结果 | 明细 |", "| --- | --- | --- |"]
     for n, r, d in rows:
         lines.append(f"| {n} | {r} | {d} |")

@@ -12,6 +12,7 @@ idf_component_register(
          "ndef.c"
          "ota.c"
          "pcm.c"
+         "record_guard.c"
          "power.c"
          "power_key.c"
          "pn532.c"

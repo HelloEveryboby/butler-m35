@@ -1,66 +1,73 @@
-# Butler M35 固件（ESP-IDF / C）
+# Butler M35 固件（ESP-IDF v5.1 / C）
 
 ## 这是什么
 
 35×35 mm 穿戴节点的板载固件。板子只做采集与回传：麦克风录音、摄像头抓拍、IMU 记姿态，数据经 Wi-Fi 送到跑 Butler 的主机；主机处理完的语音再推回板子，由功放放出来。
 
-硬件口径来自同目录的 `引脚映射表.csv` / `网表.csv`，引脚定义写死在 `main/include/board_pins.h`，改板先改这个头文件。
+主控为 **ESP32-S3-WROOM-1-N16R8**（16MB flash + 8MB 八线 PSRAM）。八线 PSRAM 占用 IO33–IO37，因此 eMMC 复位、IMU INT2、NFC 复位/中断、电源键都不直连 MCU，改走板载 AW9523B I²C 扩展器（0x58）。
+
+硬件口径以 `main/include/board_pins.h` 为准，改板先改这个头文件；本 README 的引脚表与之一致。
 
 ## 目录
 
 ```
 firmware/
 ├── CMakeLists.txt              ESP-IDF 工程入口
-├── sdkconfig.defaults          ESP32-S3R8 + 16MB QSPI + 8MB OCT PSRAM
+├── sdkconfig.defaults          ESP32-S3 N16R8，16MB QIO flash + 8MB OCT PSRAM
 ├── partitions.csv              16MB flash 分区
 ├── main/
 │   ├── CMakeLists.txt
 │   ├── include/
-│   │   ├── board_pins.h        所有引脚，与原理图一一对应
-│   │   ├── app_config.h        采样率、分片时长、上传参数
+│   │   ├── board_pins.h        所有引脚，与原理图一一对应（V2 口径）
+│   │   ├── app_config.h        采样率、分片时长、上传参数、故障阈值
 │   │   ├── wav.h               便携 WAV 头（可在 PC 上单测）
 │   │   ├── pcm.h               24→16bit 转换、峰值统计（可单测）
+│   │   ├── record_guard.h      录音读失败退避、低电故障恢复决策（可单测）
 │   │   ├── audio.h             I2S 全双工：麦克风采集 + 功放播放
 │   │   ├── storage.h           eMMC 挂载、分片轮转、容量回收
 │   │   ├── uploader.h          HTTP 分片上传 + 重试 + 回放拉取
 │   │   ├── i2c_bus.h           板内唯一 I²C 总线
-│   ├── ui.h                AW9523B：按键、双色灯、三灯灯带、摄像头上下电
-│   ├── net.h               Wi-Fi STA 重连
-│   ├── console.h           USB 串口配置命令
-│   ├── ota.h               A/B 双分区 OTA
-│   ├── provision.h         SoftAP 配网页
+│   │   ├── ui.h                AW9523B：按键、双色灯、三灯灯带、摄像头上下电
+│   │   ├── net.h                Wi-Fi STA 重连
+│   │   ├── console.h           USB 串口配置命令
+│   │   ├── ota.h                A/B 双分区 OTA
+│   │   ├── provision.h          SoftAP 配网页
 │   │   ├── power.h             MAX17048 电量计 + BQ25100 充电状态
 │   │   ├── imu.h               LIS2DW12 中断/轮询
-│   │   └── camera.h            OV2640 DVP 抓拍
-│   ├── main.c                  状态机：待机 / 录音 / 上传 / 播放
-│   ├── wav.c  pcm.c            纯逻辑，PC 可编译
+│   │   ├── camera.h            OV2640 DVP 抓拍
+│   │   ├── ir.h / ir_protocol.h  38kHz 红外收发、NEC 编解码、记录持久化
+│   │   ├── nfc.h / pn532.h / ndef.h  PN532 NFC 与 NDEF 编解码（Type 2 / Type 4A）
+│   ├── main.c                  状态机：待机 / 录音 / 上传 / 播放 / 故障
+│   ├── wav.c  pcm.c  record_guard.c  ir_protocol.c  ndef.c   纯逻辑，PC 可编译
 │   ├── audio.c storage.c uploader.c ui.c power.c imu.c camera.c
 │   ├── net.c i2c_bus.c console.c ota.c provision.c
+│   ├── ir.c nfc.c pn532.c power_key.c
 └── test/
     ├── host_test.c             纯逻辑单测（gcc 直接编译）
     └── Makefile
 ```
 
-## 引脚（与 PCB 网表一致）
+## 引脚（与 PCB 网表一致，V2 口径）
 
 | 功能 | 引脚 | 说明 |
 | --- | --- | --- |
-| I²C SDA / SCL | IO8 / IO9 | AW9523B、MAX17048、OV2640 SCCB 共用 |
+| I²C SDA / SCL | IO8 / IO9 | AW9523B(0x58)、MAX17048(0x6D)、OV2640 SCCB(0x30)、PN532(0x24) 共用 |
 | I²S BCLK / WS | IO16 / IO17 | 麦克风与功放共用一路时钟（全双工） |
 | I²S DIN / DOUT | IO5 / IO18 | ICS-43434 进、MAX98357A 出 |
 | 摄像头 D0–D7 | IO38,39,40,41,42,47,48,21 | DVP 8 bit |
 | 摄像头 PCLK / VSYNC / HREF / XCLK | IO11 / IO7 / IO6 / IO10 | XCLK 由 LEDC 给 20 MHz |
 | eMMC CLK / CMD / D0–D3 | IO14 / IO15 / IO2 / IO4 / IO12 / IO13 | SDMMC 4-bit |
-| eMMC RST_n | IO34 | V1.3：上电低脉冲 2 ms，R36 100k 上拉 |
-| IMU INT1 / INT2 | IO1 / IO36 | V1.3：INT1 数据就绪中断，INT2 备用 |
-| AW9523B INTN | IO33 | V1.3：开漏，内部上拉，下降沿中断 |
-| 电源键检测 | IO35 | V1.3：经 D5 隔离，内部上拉拉高；按下 = 低 |
+| eMMC RST_n | AW9523B P1_3 | 八线 PSRAM 占用 IO33–37，复位走扩展器 |
+| IMU INT1 / INT2 | IO1 / P1_4 | INT1 数据就绪中断；INT2 走扩展器 |
+| NFC RST / IRQ | P1_5 / P1_6 | PN532 复位与中断，走扩展器 |
+| 电源键检测 | P1_7 | AW9523B 扩展输入，按下 = 低 |
+| PWR_HOLD | IO3 | P-MOS 自锁，低 = 保持供电 |
+| 红外 TX / RX | IO43 / IO44 | RMT 38 kHz 收发 |
 | USB D− / D+ | IO19 / IO20 | 原生 USB，烧录 + 供电 |
-| UART TX / RX | IO43 / IO44 | 调试串口（TP3/TP4 测试点） |
-| BOOT 按键 | IO0 | 下载模式（TP5） |
+| BOOT 按键 | IO0 | 下载模式 |
 | 摄像头 PWDN / RST、按键、双色灯、灯带、充电状态、电量报警 | **不在 MCU 上** | 全部走 AW9523B（I²C 0x58），P1_0..P1_2 驱动三颗白光 |
 
-V1.3 已把 `IMU_INT1/2`、`IOX_INT`、`EMMC_RST` 接到 MCU，`PWR_KEY` 单独引到 IO35；只剩 `EMMC_DS` 单端（4-bit 模式不用）。固件里 IMU 走 INT1 事件、IO 扩展走 INTN 中断，同时保留轮询兜底，中断线没接好也能跑。
+> V1.3 曾把 EMMC_RST、IMU_INT2、AW 中断、PWR_KEY 直连到 IO34/36/33/35；V2 因八线 PSRAM 占用 IO33–IO37，这些信号全部改走 AW9523B P1_3..P1_7。固件里 IMU 走 INT1 事件、保留轮询兜底，中断线没接好也能跑。
 
 ## 编译
 
@@ -76,17 +83,40 @@ idf.py -p /dev/ttyACM0 flash monitor   # USB 原生口即可烧录
 
 第一次烧完是“没配网”状态：红灯慢闪，灯带流水。两种配网方式：
 
-1. **SoftAP 网页（V1.3 新增）**：板子自动开热点 `M35-xxxx`（密码 `butler1234`），手机/电脑连上后打开 `http://192.168.4.1/`，填 SSID / 密码 / 主机地址，保存后自动重启。
+1. **SoftAP 网页**：板子自动开热点 `M35-xxxx`（密码 `butler1234`），手机/电脑连上后打开 `http://192.168.4.1/`，填 SSID / 密码 / 主机地址，保存后自动重启。
 2. **USB 串口**：插 USB 打开串口（115200，USB Serial/JTAG），直接敲命令，写进 NVS，不用重烧：
 
 ```
 m35> wifi MyHomeWiFi mypassword
 m35> host 192.168.1.10:8421
-m35> prov                       # 手动再开一次 SoftAP 配网
-m35> ota http://192.168.1.10:8421/m35.bin   # A/B 分区 OTA
+m35> name 小豆
 m35> info
-m35> reboot
+m35> prov
+m35> ota http://192.168.1.10:8421/m35.bin
 ```
+
+## 串口命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `wifi <ssid> <password>` | 保存 Wi-Fi 凭证，重启生效 |
+| `host <ip:port>` | 保存主机地址，例如 `host 192.168.1.10:8421` |
+| `name <设备名>` | 给设备命名 |
+| `info` | 查看当前设备名 / SSID / 主机地址 |
+| `prov` | 手动再开一次 SoftAP 配网 |
+| `ota <url>` | A/B 分区 OTA 升级 |
+| `ir list` / `ir learn <名称>` / `ir send <名称>` / `ir delete <名称>` | 红外遥控学习、发送、列举、删除 |
+| `nfc read` / `nfc write text <内容>` / `nfc write uri <URI>` / `nfc prov` / `nfc stop` | NFC 标签读取、写 NDEF、进入配网模拟、停止 |
+
+## 板载外设
+
+### 红外（IR）
+
+`ir.c` 走 RMT 外设（TX IO43 / RX IO44），38 kHz 载波，支持 NEC 标准帧、重复帧与原始波形学习；学到的遥控码存在 NVS，按名字发送/删除。编码、解码、CRC 与波形长度上限都在 `ir_protocol.c` 里，纯 C，PC 可单测。
+
+### NFC（PN532）
+
+`nfc.c` + `pn532.c` 经 I²C（0x24）对接 PN532，读写 NDEF 文本/URI 记录，支持 Type 2 标签 TLV 与只读 Type 4A 文件模拟；`ndef.c` 负责 NDEF 编解码、TLV 打包、锁位校验与 APDU 应答。配网时可把主机地址写成 NFC URI 供手机触碰读取。
 
 ## OTA（A/B 双分区）
 
@@ -98,7 +128,7 @@ m35> reboot
 cd firmware/test && make && ./host_test
 ```
 
-覆盖：WAV 头生成与回填、24→16 bit 转换的符号与饱和、分片命名与容量回收判定。
+覆盖：WAV 头生成与回填、24→16 bit 转换的符号与饱和、NEC 编解码与波形上限、红外记录 CRC、NDEF 文本/URI/Type 2/Type 4A、录音分片守卫（读失败退避、空分片判定、低电故障恢复）。
 
 ## 数据流
 
@@ -132,11 +162,11 @@ Content-Length: <字节数>
 
 | 状态 | 触发 | 行为 |
 | --- | --- | --- |
-| IDLE | 上电 / 播放结束 | 绿灯呼吸，灯带呼吸；每 100 ms 等 IMU 事件，每 2 秒读一次电量 |
-| RECORD | 短按主键 SW1 | 麦克风连续录，每 30 秒切一个分片；三颗白光全亮 |
+| IDLE | 上电 / 播放结束 / 低电故障恢复 | 绿灯呼吸，灯带呼吸；每 100 ms 等 IMU 事件，每 10 秒读一次电量 |
+| RECORD | 短按主键 SW1 | 麦克风连续录，每 30 秒切一个分片；三颗白光全亮；离线切呼吸攒片，联网自动恢复常亮 |
 | UPLOAD | 有未上传分片且 Wi-Fi 在线 | 后台线程，不阻塞录音 |
 | PLAY | 主机推送语音 / 双击主键 | 从 HTTP 拉 WAV 流式播放；灯带只亮中段 |
-| FAULT | 电量 < 5% 或 eMMC 挂载失败 | 红灯快闪，灯带熄灭，停录音，只保留上传 |
+| FAULT | 电量 < 5% 或 eMMC 挂载失败 | 红灯快闪，灯带熄灭，停录音，只保留上传；低电导致的故障在充电或电量回到 15% 后自动回 IDLE |
 
 ## 还没做的
 

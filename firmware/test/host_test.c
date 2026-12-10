@@ -3,6 +3,7 @@
 #include "../main/include/pcm.h"
 #include "../main/include/ir_protocol.h"
 #include "../main/include/ndef.h"
+#include "../main/include/record_guard.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -584,6 +585,47 @@ static void test_ndef_type4(void)
           NDEF_ERR_TRUNCATED, "非法 NDEF 文件不能初始化模拟标签");
 }
 
+static void test_record_guard(void)
+{
+    printf("[record guard]\n");
+    rg_read_guard_t g;
+    rg_read_guard_init(&g, 50);
+    CHECK(g.max_fails == 50 && g.fails == 0, "守卫初始化计数归零");
+
+    CHECK(rg_read_guard_note(&g, 160) == true, "读到数据继续录音");
+    CHECK(g.fails == 0, "成功读取后失败计数清零");
+
+    /* 连续 49 次失败仍在容忍区间，第 50 次判定 stall */
+    for (int i = 0; i < 49; i++) {
+        CHECK(rg_read_guard_note(&g, 0) == true, "失败次数未超限继续");
+    }
+    CHECK(rg_read_guard_note(&g, 0) == false, "第 50 次失败判定中止分片");
+    CHECK(rg_read_guard_note(&g, -1) == false, "负返回同样计为失败且保持中止");
+
+    rg_read_guard_init(&g, 3);
+    CHECK(rg_read_guard_note(&g, 0) == true, "阈值内首次失败继续");
+    CHECK(rg_read_guard_note(&g, 0) == true, "阈值内第二次失败继续");
+    CHECK(rg_read_guard_note(&g, 0) == false, "第三次失败中止");
+    CHECK(rg_read_guard_note(&g, 160) == true, "恢复读到数据后计数复位");
+    CHECK(g.fails == 0, "复位后失败计数为 0");
+
+    CHECK(rg_record_light(true) == 1, "联网录音灯效常亮绿");
+    CHECK(rg_record_light(false) == 4, "离线录音灯效呼吸攒片");
+
+    CHECK(rg_chunk_is_empty(0) == true, "0 字节分片判为空");
+    CHECK(rg_chunk_is_empty(1) == false, "1 字节分片非空");
+    CHECK(rg_chunk_is_empty(32000) == false, "正常分片非空");
+
+    /* 恢复判定谓词：阈值 15，纯比较，不携带状态编码 */
+    CHECK(rg_should_recover_fault(3, false, 15) == false, "3% 未充电不恢复");
+    CHECK(rg_should_recover_fault(14, false, 15) == false, "14% 未充电不恢复");
+    CHECK(rg_should_recover_fault(15, false, 15) == true, "15% 含等号边界恢复");
+    CHECK(rg_should_recover_fault(20, false, 15) == true, "20% 未充电也恢复");
+    CHECK(rg_should_recover_fault(3, true, 15) == true, "充电中低电也恢复");
+    CHECK(rg_should_recover_fault(9, false, 10) == false, "自定义阈值 10：9% 不恢复");
+    CHECK(rg_should_recover_fault(10, false, 10) == true, "自定义阈值 10：10% 恢复");
+}
+
 int main(void)
 {
     printf("Butler M35 host tests\n");
@@ -597,6 +639,7 @@ int main(void)
     test_ndef_text_uri();
     test_ndef_type2();
     test_ndef_type4();
+    test_record_guard();
 
     printf("\n%s (%d 项检查，%d 个失败)\n",
            g_fail ? "FAILED" : "ALL PASSED", g_checks, g_fail);

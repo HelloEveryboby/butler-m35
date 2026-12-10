@@ -26,6 +26,9 @@
 #define IMU_POLL_MS            100        // IMU 读取周期；INT1 就绪中断，无中断时轮询兜底
 #define POWER_POLL_MS          10000
 
+#define APP_AUDIO_READ_MAX_FAILS  50      // 录音连续读失败上限（次），超过放弃本分片
+#define APP_FAULT_RECOVER_SOC     15      // 低电故障恢复电量阈值（%）
+
 #define NVS_NS                 "butler"
 #define NVS_KEY_SSID           "ssid"
 #define NVS_KEY_PASS           "pass"

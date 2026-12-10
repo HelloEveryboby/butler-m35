@@ -5,6 +5,9 @@
 """
 import os, json, hashlib, collections
 import board as B
+from datetime import date
+
+DATE = date.today().isoformat()
 
 OUT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJECT = "Butler_M35_PCB"
@@ -122,7 +125,7 @@ def need_sides(sp):
 def layout(specs, paper):
     """先按高度分列，再按两侧标签宽度定列宽"""
     pw, ph = paper[1], paper[2]
-    y0, gap = 34.0, 12.0
+    y0, gap = 28.0, 8.0
     max_h = ph - y0 - 24.0
     cols, cur = [], []
     y = 0.0
@@ -178,7 +181,7 @@ def schematic(path):
     s.append(f'  (paper "{paper[0]}")')
     s.append('  (title_block')
     s.append(f'    (title {q("Butler M35 可穿戴节点 · 35×35 主板")})')
-    s.append('    (date "2026-11-28") (rev "V2.0")')
+    s.append(f'    (date "{DATE}") (rev "{B.M.REV}")')
     s.append(f'    (company {q("Butler / HelloEveryboby")})')
     s.append(f'    (comment 1 {q("ESP32-S3-WROOM-1-N16R8（16MB QIO Flash + 8MB Octal PSRAM）+ 32GB eMMC + USB-C + 音频/摄像头")})')
     s.append(f'    (comment 2 {q("IR_TX=IO43 / IR_RX=IO44；PN532 共享 IO8/IO9，7-bit 地址 0x24；USB Serial/JTAG 烧录和控制台")})')

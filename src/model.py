@@ -3,6 +3,7 @@
 import math
 
 BOARD = dict(w=35.0, h=35.0, r=1.5, t=0.8)
+REV = "V2.1"          # 版本号唯一来源；Gerber/原理图/丝印都取这里
 
 C = {}   # ref -> component
 
@@ -95,7 +96,7 @@ emmc_names = ["7", "8", "9", "10", "11"]
 bnames, k = [], 0
 sig = {0: ("EMMC_D0", "D0"), 1: ("EMMC_D1", "D1"), 2: ("EMMC_D2", "D2"), 3: ("EMMC_D3", "D3"),
        12: ("EMMC_CMD", "CMD"), 13: ("EMMC_CLK", "CLK"), 24: ("EMMC_RST", "RST_n"),
-       25: ("EMMC_DS", "DS")}
+       25: ("", "DS")}
 for j in range(13):
     for i in range(13):
         if 4 <= i <= 8 and 4 <= j <= 8:      # 中间 5x5 去球
@@ -120,8 +121,8 @@ comp("U3", "KLMBG1REWF-B04P", "BGA-153 11.5x13", (11.5, 13.0), 28.5, 21.5, 0, pa
 
 # ---------------------------------------------------------------- 摄像头 FPC J1
 cam = ["GND", "I2C_SCL", "I2C_SDA", "CAM_D7", "CAM_D6", "CAM_D5", "CAM_D4", "CAM_D3",
-       "CAM_D2", "CAM_D1", "CAM_D0", "CAM_PCLK", "CAM_VSYNC", "CAM_HREF", "CAM_PWDN",
-       "CAM_RST", "CAM_XCLK", "3V3", "3V3", "GND", "GND", "GND", "GND", "GND"]
+       "CAM_D2", "CAM_D1", "CAM_D0", "CAM_PCLK_J", "CAM_VSYNC", "CAM_HREF", "CAM_PWDN",
+       "CAM_RST", "CAM_XCLK_J", "3V3", "3V3", "GND", "GND", "GND", "GND", "GND"]
 j1 = [P(i + 1, -5.75 + i * 0.5, 0, 0.30, 1.0, cam[i]) for i in range(24)]
 j1 += [P("MP1", -6.9, 0, 0.9, 1.6, "GND"), P("MP2", 6.9, 0, 0.9, 1.6, "GND")]
 comp("J1", "FH12-24S-0.5SH", "FPC-24P 0.5mm", (13.5, 4.5), 3.0, 8.0, 90, pads=j1,
@@ -223,17 +224,16 @@ comp("U9", "MAX17048", "TDFN-8 2x2", (2.0, 2.0), 17.0, 10.2, 0,
 
 # ---------------------------------------------------------------- ESD U11
 comp("U11", "USBLC6-2SC6", "SOT-23-6", (3.0, 1.75), 6.8, 2.6, 0,
-     pads=[P(1, -1.0, -0.65, 0.6, 0.4, "USB_DM"), P(2, 0, -0.65, 0.6, 0.4, "GND"),
-           P(3, 1.0, -0.65, 0.6, 0.4, "USB_DP"),
-           P(4, 1.0, 0.65, 0.6, 0.4, "USB_DP"), P(5, 0, 0.65, 0.6, 0.4, "VBUS"),
-           P(6, -1.0, 0.65, 0.6, 0.4, "USB_DM")],
+     pads=[P(1, -1.0, -0.65, 0.6, 0.4, "USB_DM_S"), P(2, 0, -0.65, 0.6, 0.4, "GND"),
+           P(3, 1.0, -0.65, 0.6, 0.4, "USB_DP_S"),
+           P(4, 1.0, 0.65, 0.6, 0.4, "USB_DP_S"), P(5, 0, 0.65, 0.6, 0.4, "VBUS"),
+           P(6, -1.0, 0.65, 0.6, 0.4, "USB_DM_S")],
      desc="USB D± ESD")
 
 # ---------------------------------------------------------------- USB-C J2
-jc = {1: "GND", 2: "USB_DP", 3: "USB_DM", 4: "VBUS"}
 j2 = []
-usbc_map = ["GND", "VBUS", "VBUS", "GND", "CC1", "USB_DP", "USB_DM", "GND",
-            "USB_DM", "USB_DP", "CC2", "GND", "VBUS", "VBUS", "GND", "GND"]
+usbc_map = ["GND", "VBUS", "VBUS", "GND", "CC1", "USB_DP_S", "USB_DM_S", "GND",
+            "USB_DM_S", "USB_DP_S", "CC2", "GND", "VBUS", "VBUS", "GND", "GND"]
 for i in range(16):
     j2.append(P(i + 1, -3.75 + i * 0.5, -1.9, 0.30, 1.2, usbc_map[i]))
 j2 += [P("SH1", -4.2, 2.2, 1.0, 2.0, "GND"), P("SH2", 4.2, 2.2, 1.0, 2.0, "GND")]
@@ -287,10 +287,10 @@ R0402("R5", "10k", 16.6, 16.4, 90, "3V3", "EMMC_D1")
 R0402("R6", "10k", 22.0, 15.4, 0, "3V3", "BOOT_BTN")
 R0402("R7", "1k", 16.4, 14.6, 0, "LED_R", "3V3")
 R0402("R8", "1k", 18.4, 14.6, 0, "LED_G", "3V3")
-R0402("R9", "22R", 13.6, 8.6, 90, "USB_DP", "USB_DP_S")
-R0402("R10", "22R", 12.4, 8.6, 90, "USB_DM", "USB_DM_S")
-R0402("R11", "33R", 17.6, 29.6, 0, "CAM_XCLK", "CAM_XCLK")
-R0402("R12", "22R", 18.6, 30.4, 0, "CAM_PCLK", "CAM_PCLK")
+R0402("R9", "22R", 13.6, 8.6, 90, "USB_DP_S", "USB_DP")
+R0402("R10", "22R", 12.4, 8.6, 90, "USB_DM_S", "USB_DM")
+R0402("R11", "33R", 17.6, 29.6, 0, "CAM_XCLK_J", "CAM_XCLK")
+R0402("R12", "22R", 18.6, 30.4, 0, "CAM_PCLK_J", "CAM_PCLK")
 R0402("R13", "2.2k", 3.2, 17.6, 90, "ISET", "GND")
 R0402("R14", "10k", 3.2, 12.0, 90, "ILIM", "GND")
 R0402("R15", "10k", 6.6, 18.4, 0, "3V3", "NTC")
