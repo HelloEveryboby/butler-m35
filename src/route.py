@@ -362,8 +362,11 @@ ORDER = ["VSYS", "VBAT", "SW", "NTC", "PWR_GATE", "PWR_HOLD", "PWR_KEY", "EMMC_R
 
 if __name__ == "__main__":
     t0 = time.time()
-    sig = [n for n in ORDER if n in NETS and n not in PLANE]
-    sig += [n for n in NETS if n not in ORDER and n not in PLANE]
+    # 宽网络先走（需要连续通道）；其余按焊盘数从多到少，避免多分支网络被
+    # 先布的单段网络切断关键入口。
+    sig = [n for n in ORDER if n in NETS and n not in PLANE and n in WIDE]
+    sig += sorted((n for n in NETS if n not in PLANE and n not in sig),
+                  key=lambda n: (-len(NETS[n]), n))
     fail = sig[:]
     levels = {}
     for level in (0, 1, 2):

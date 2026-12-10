@@ -72,7 +72,11 @@ def rrect(w: float, h: float, r: float, seg: int = 72) -> CrossSection:
     if r <= 0.05:
         return CrossSection.square((w, h), center=True)
     inner = (max(w - 2 * r, 0.1), max(h - 2 * r, 0.1))
-    return CrossSection.square(inner, center=True).offset(r, circular_segments=seg)
+    base = CrossSection.square(inner, center=True)
+    try:
+        return base.offset(r, circular_segments=seg)
+    except TypeError:  # manifold3d 4.x 将参数改名为 quality
+        return base.offset(r, quality=seg)
 
 
 def prism(w: float, h: float, r: float, z0: float, z1: float) -> Manifold:
