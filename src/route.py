@@ -61,6 +61,7 @@ for p in PADS:
     if p["net"]:
         NETS.setdefault(p["net"], []).append(p)
 NID = {n: i for i, n in enumerate(sorted(NETS))}
+NETS_BY_ID = {i: n for n, i in NID.items()}
 PLANE = {"GND", "3V3"}
 
 # WROOM-1 集成天线从左侧外伸；板内四层净空禁止所有新增走线。
@@ -283,6 +284,61 @@ def commit(net, segs, vias, extra_vias=()):
         add_via(net, x, y)
 
 
+def rebuild_grids():
+    """拆线后重建 occ / d10 / d15 / d30：先恢复焊盘 + 板边，再按当前 SEGS / VIAS 重新打标。"""
+    occ[:] = -1
+    for a in (d15, d10, d30):
+        a[:] = -1
+    occ[:, :, 0] = -2; occ[:, :, -1] = -2
+    occ[:, 0, :] = -2; occ[:, -1, :] = -2
+    for p in PADS:
+        if not p["net"]:
+            continue
+        nid = NID[p["net"]]
+        if p["shape"] == "circ":
+            mark_disc(0, p["x"], p["y"], p["w"] / 2, nid, occ)
+            for L in (0, 1):
+                mark_disc(L, p["x"], p["y"], p["w"] / 2 + 0.15, nid, d15)
+                mark_disc(L, p["x"], p["y"], p["w"] / 2 + 0.10, nid, d10)
+                mark_disc(L, p["x"], p["y"], p["w"] / 2 + 0.30, nid, d30)
+        else:
+            mark_rect(0, p["x"] - p["w"] / 2, p["y"] - p["h"] / 2,
+                      p["x"] + p["w"] / 2, p["y"] + p["h"] / 2, nid, occ)
+            for L in (0, 1):
+                mark_rect(L, p["x"] - p["w"] / 2 - 0.15, p["y"] - p["h"] / 2 - 0.15,
+                          p["x"] + p["w"] / 2 + 0.15, p["y"] + p["h"] / 2 + 0.15, nid, d15)
+                mark_rect(L, p["x"] - p["w"] / 2 - 0.10, p["y"] - p["h"] / 2 - 0.10,
+                          p["x"] + p["w"] / 2 + 0.10, p["y"] + p["h"] / 2 + 0.10, nid, d10)
+                mark_rect(L, p["x"] - p["w"] / 2 - 0.30, p["y"] - p["h"] / 2 - 0.30,
+                          p["x"] + p["w"] / 2 + 0.30, p["y"] + p["h"] / 2 + 0.30, nid, d30)
+    for (n, L, ax, ay, bx, by, w) in SEGS:
+        stamp(n, L, ax, ay, bx, by, w)
+    for (x, y, net) in VIAS:
+        nid = NID[net]
+        for L in (0, 1):
+            mark_disc(L, x, y, 0.15, nid, occ)
+            mark_disc(L, x, y, 0.25, nid, d10)
+            mark_disc(L, x, y, 0.25, nid, d15)
+            mark_disc(L, x, y, 0.50, nid, d30)
+
+
+def scan_crossings(segs, net):
+    """沿 segs 半栅格采样，统计穿过了哪些异网的已布铜箔，返回 [(net, count)] 降序。"""
+    from collections import Counter
+    nid = NID[net]
+    cnt = Counter()
+    for (n, L, ax, ay, bx, by, w) in segs:
+        steps = max(1, int(round(max(abs(bx - ax), abs(by - ay)) / (G * 0.5))))
+        for s in range(steps + 1):
+            t = s / steps
+            gx, gy = ix(ax + (bx - ax) * t), ix(ay + (by - ay) * t)
+            if 0 <= gx < N and 0 <= gy < N:
+                v = int(occ[L, gy, gx])
+                if v > 0 and v != nid and v in NETS_BY_ID:
+                    cnt[NETS_BY_ID[v]] += 1
+    return cnt.most_common()
+
+
 DENSE = {"U3"}
 
 
@@ -401,6 +457,53 @@ if __name__ == "__main__":
             print("已布", routed, "/", len(ordered), "耗时",
                   round(time.time() - t0, 1), flush=True)
     fail = [n for n in sig if n not in levels]
+
+    def try_route(n, lo=0):
+        for level in range(lo, 3):
+            ok, segs, vias, extra = do_net(n, level)
+            if ok:
+                commit(n, segs, vias, extra_vias=extra)
+                levels[n] = level
+                return True
+        return False
+
+    # 拆线重布：对失败网用 level 3 诊断找出挡路的已布网，拆掉少量（≤3 条走线最少的）
+    # 后先布失败网、再补回拆掉的网；无改进则提前停止。
+    RIPUP_ROUNDS = 5
+    for rnd in range(1, RIPUP_ROUNDS + 1):
+        if not fail:
+            break
+        prev_fail = len(fail)
+        print("rip-up round", rnd, "待布", len(fail), flush=True)
+        still = []
+        for n in fail:
+            blockers = []
+            ok3, segs3, _, _ = do_net(n, 3)
+            if ok3:
+                blockers = [b for b, _ in scan_crossings(segs3, n) if b in levels]
+            if not blockers:
+                still.append(n)
+                continue
+            rip = sorted(blockers, key=lambda b: sum(1 for s in SEGS if s[0] == b))[:3]
+            SEGS[:] = [s for s in SEGS if s[0] not in rip]
+            VIAS[:] = [v for v in VIAS if v[2] not in rip]
+            for b in rip:
+                levels.pop(b, None)
+            rebuild_grids()
+            if try_route(n, minlevel.get(n, 0)):
+                for b in rip:
+                    if not try_route(b):
+                        still.append(b)
+            else:
+                for b in rip:
+                    try_route(b)
+                still.append(n)
+        fail = list(dict.fromkeys(still))
+        print("round", rnd, "结束 剩余失败", len(fail), fail[:20],
+              "耗时", round(time.time() - t0, 1), flush=True)
+        if len(fail) >= prev_fail:
+            break
+
     json.dump(dict(segs=[[s[0], s[1]] + [round(v, 3) for v in s[2:]] for s in SEGS],
                    vias=[[round(v[0], 3), round(v[1], 3), v[2]] for v in VIAS],
                    levels=levels),
