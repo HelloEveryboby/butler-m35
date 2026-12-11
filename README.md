@@ -133,6 +133,12 @@ make rebuild     # 从零重来一遍
 - NFC 匹配（560 nH + 68/27 pF）是 VNA 调谐初值，必须打样后在整机状态实测再定值。
 - 0402 丝印位号：小器件隐藏、装配图保留全部位号，不会出现位号压焊盘。
 
+### 配对与固件相关的已知项
+
+- **mDNS 只在主机侧**：`tools/butler_node_receiver.py` 会广播 `_butler._tcp`（需 `pip install zeroconf`，缺包自动降级为不广播），设备侧**不做**发现，所以设备里的主机地址仍然要手填一次（配对时 `--pair` 会自动填本机 IP）。
+- **固件没有用 ESP-IDF 编译过**：本机无工具链，`firmware/` 的改动只过了主机纯逻辑单测（250 项）与结构自检。
+- **局域网不加密**：上传用 HTTP + HMAC，防伪造、防重放，但不防窃听；要防窃听得换 HTTPS，本轮没做。
+
 ## 固件（C / ESP-IDF）
 
 板载固件在 `firmware/`，用 ESP-IDF 5.1+ 编译（ESP32-S3R8）。它不是 Python——`src/` 里那套 Python 是**画板工具链**，在电脑上跑、产出 Gerber 和原理图；板子跑的是真正的实时 C 代码。
@@ -143,15 +149,28 @@ idf.py set-target esp32s3 && idf.py build
 idf.py -p /dev/ttyACM0 flash monitor
 ```
 
-上电后 USB 串口里 `wifi <ssid> <pass>`、`host <ip:8421>` 配网，不用重烧；没有配置时自动开 `M35-xxxx` 热点，浏览器打开 `http://192.168.4.1/` 即可配网。`ota http://主机:8421/m35.bin` 走 A/B 双分区升级，`ir` / `nfc` 子命令管红外学习与 NFC 读写。
+**配网靠配对，不是手填 IP 加裸奔**：首次启动设备生成 6 位配对码（串口日志里那段方框）并开一个密码随机的热点，
+主机跑 `tools/butler_node_receiver.py --pair` 用配对码换 token；之后每个上传都带 HMAC 签名，主机按 token 校验并拒绝重放。
+没有 token 的设备上传默认被 403 拒掉。协议、威胁模型与「挡不住什么」见 `配对协议.md`。
+
+```bash
+# 1. 电脑连设备热点 M35-XXXXXX（密码在串口）
+python3 tools/butler_node_receiver.py --pair 192.168.4.1 --code 123456 \
+    --ssid 家里的WiFi --wifi-pass 密码
+# 2. 断开热点，正常起服务
+python3 tools/butler_node_receiver.py --port 8421
+```
+
+串口仍然能直配（`wifi` / `host`）并管理配对：`pair code` 重看配对码、`pair reset` 清 token 重配。
+`ota http://主机:8421/m35.bin` 走 A/B 双分区升级，`ir` / `nfc` 子命令管红外学习与 NFC 读写。
 
 不接硬件也能验证：
 
 ```bash
-make fw-test                                  # 197 项断言（WAV/位深转换/IR/NDEF/录音守卫）
+make fw-test                                  # 250 项断言（WAV/位深转换/IR/NDEF/录音守卫/配对签名）
 make fw-check                                 # 固件结构自检（include、声明实现、括号、CMake 覆盖）
 python3 tools/butler_node_receiver.py --port 8421 &   # 主机接收端
-python3 tools/node_sim.py --host 127.0.0.1:8421       # 模拟板子跑通 POST/command/speak
+python3 tools/node_sim.py --host 127.0.0.1:8421       # 模拟板子（未配对时需接收端 --allow-anonymous）
 ```
 
 `.github/workflows/firmware.yml` 在 push/PR 时跑上面两项 + 纯逻辑文件的 `-Wall -Wextra -Werror` 语法检查。固件细节（V2 引脚表、数据流、上传协议、OTA/配网、状态机）见 `firmware/README.md`。

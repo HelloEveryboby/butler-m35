@@ -5,9 +5,16 @@
     python3 node_sim.py --host 127.0.0.1:8421
 
 它会：POST 两个 30 秒 WAV 分片 → 读 /command → 若 speak=1 就拉 /speak 落盘。
+
+接收端默认拒绝未签名节点（403）。调试时二选一：
+    python3 node_sim.py --host 127.0.0.1:8421 --token <nodes.json 里的 token>
+    python3 butler_node_receiver.py --allow-anonymous   # 仅本机调试
 """
 import argparse
+import hashlib
+import hmac
 import io
+import json
 import os
 import struct
 import urllib.request
@@ -31,9 +38,18 @@ def make_wav(seconds: int, tone_hz: int = 440) -> bytes:
     return buf.getvalue()
 
 
-def post(url: str, data: bytes, seq: int) -> int:
+def sign(token_hex: str, seq: int, kind: str = "audio") -> str:
+    key = bytes.fromhex(token_hex)
+    msg = f"POST\n/ingest\n{NODE}\n{seq}\n{kind}".encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def post(url: str, data: bytes, seq: int, token_hex: str | None) -> int:
     req = urllib.request.Request(url + "/ingest", data=data, method="POST")
     req.add_header("X-Node-Id", NODE)
+    if token_hex:
+        mac = sign(token_hex, seq)
+        req.add_header("Authorization", f"M35 {NODE}:{seq}:{mac}")
     req.add_header("X-Seq", str(seq))
     req.add_header("X-Kind", "audio")
     req.add_header("Content-Type", "audio/wav")
@@ -49,15 +65,24 @@ def main() -> None:
     ap.add_argument("--host", default="127.0.0.1:8421")
     ap.add_argument("--chunks", type=int, default=2)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "sim_out"))
+    ap.add_argument("--token", help="已配对 token（64 hex）；不给就用 --allow-anonymous 模式")
     args = ap.parse_args()
 
     base = "http://" + args.host
     os.makedirs(args.out, exist_ok=True)
 
-    print(f"[sim] node={NODE} -> {base}")
+    token = args.token
+    if not token:
+        nodes_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nodes.json")
+        if os.path.exists(nodes_path):
+            try:
+                token = json.load(open(nodes_path, encoding="utf-8")).get(NODE, {}).get("token")
+            except ValueError:
+                token = None
+    print(f"[sim] node={NODE} -> {base} 签名={'有' if token else '无（需 --allow-anonymous）'}")
     for i in range(1, args.chunks + 1):
         wav = make_wav(2)                       # 2 秒就够快，板子上是 30 秒
-        code = post(base, wav, i)
+        code = post(base, wav, i, token)
         print(f"[sim] POST seq={i} -> {code} ({len(wav)} B)")
 
     req = urllib.request.Request(base + "/command")

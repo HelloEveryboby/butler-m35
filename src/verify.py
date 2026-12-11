@@ -215,6 +215,39 @@ def main():
     bom = open(os.path.join(OUT, "BOM_逐位号.csv"), encoding="utf-8-sig").read().strip().split("\n")
     check("BOM 行数", len(bom) - 1 == model_refs, f"{len(bom) - 1} / {model_refs}")
 
+    # 固件主机单测：真跑一遍 host_test，不只看文件存在
+    import subprocess
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ftest = os.path.join(root, "firmware", "test")
+    try:
+        subprocess.run(["make", "-s", "-C", ftest, "clean"], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["make", "-s", "-C", ftest], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run = subprocess.run([os.path.join(ftest, "host_test")],
+                             capture_output=True, text=True, timeout=120)
+        tail = [ln for ln in run.stdout.splitlines() if "项检查" in ln]
+        check("固件主机单测通过", run.returncode == 0 and bool(tail),
+              tail[-1].strip() if tail else run.stderr.strip()[:80])
+    except (OSError, subprocess.SubprocessError) as exc:
+        check("固件主机单测通过", False, f"无法运行：{exc}")
+
+    # 签名实现跨语言一致：C 侧的期望值必须与 Python hmac 算出来的一致
+    try:
+        import hashlib
+        import hmac as _hmac
+        ht = open(os.path.join(root, "firmware", "test", "host_test.c"),
+                  encoding="utf-8").read()
+        idx = ht.find("签名与主机侧独立实现一致")
+        m = re.search(r'"([0-9a-f]{64})"', ht[max(0, idx - 300):idx]) if idx > 0 else None
+        want = _hmac.new(bytes(range(32)),
+                         b"POST\n/ingest\nM35-AABBCC\n42\naudio",
+                         hashlib.sha256).hexdigest()
+        check("固件签名与主机 Python 实现一致", bool(m) and m.group(1) == want,
+              want[:16] + "…")
+    except OSError as exc:
+        check("固件签名与主机 Python 实现一致", False, str(exc))
+
     lines = ["# 交付前一致性校验\n",
              "由 `src/verify.py` 自动生成：原理图 ↔ PCB ↔ Gerber ↔ 模型交叉核对，"
              "异网铜箔几何检查，以及 BOM / 坐标 / 钻孔 / Gerber 的制造文件核对；不替代 KiCad ERC/DRC。\n",
