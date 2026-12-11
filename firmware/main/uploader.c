@@ -2,6 +2,8 @@
 #include "app_config.h"
 #include "audio.h"
 #include "board_pins.h"
+#include "pairing.h"
+#include "provision.h"
 #include "storage.h"
 #include "wav.h"
 
@@ -20,6 +22,8 @@ static const char *TAG = "uploader";
 static char s_host[64] = "192.168.1.10:8421";
 static char s_node[16] = "M35-000000";
 static volatile bool s_online = false;
+static uint8_t s_token[PAIR_TOKEN_LEN];
+static bool s_paired = false;
 
 int uploader_init(void)
 {
@@ -34,7 +38,11 @@ int uploader_init(void)
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(s_node, sizeof(s_node), "M35-%02X%02X%02X", mac[3], mac[4], mac[5]);
 
-    ESP_LOGI(TAG, "node=%s host=%s", s_node, s_host);
+    s_paired = (provision_token(s_token) == 0);
+    ESP_LOGI(TAG, "node=%s host=%s paired=%d", s_node, s_host, (int)s_paired);
+    if (!s_paired) {
+        ESP_LOGW(TAG, "未配对：上传不带签名，主机默认会拒绝（403）");
+    }
     return 0;
 }
 
@@ -73,6 +81,18 @@ static int post_file_once(const char *url, uint32_t seq, const char *path,
     esp_http_client_set_header(cli, "X-Seq", hdr);
     esp_http_client_set_header(cli, "X-Kind", "audio");
     esp_http_client_set_header(cli, "Content-Type", "audio/wav");
+
+    /* Authorization: M35 <node>:<seq>:<hmac_hex>
+     * 签名串 = POST\n/ingest\n<node>\n<seq>\n<kind>，key 是配对 token */
+    if (s_paired) {
+        char mac[PAIR_TOKEN_HEX_LEN];
+        char auth[128];
+        pair_sign_hex(s_token, "POST", "/ingest", s_node, seq, "audio", mac);
+        snprintf(auth, sizeof(auth), "M35 %s:%lu:%s", s_node,
+                 (unsigned long)seq, mac);
+        esp_http_client_set_header(cli, "Authorization", auth);
+        memset(mac, 0, sizeof(mac));
+    }
 
     FILE *fp = fopen(path, "rb");
     if (!fp) {

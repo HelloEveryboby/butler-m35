@@ -31,7 +31,8 @@ firmware/
 │   │   ├── net.h                Wi-Fi STA 重连
 │   │   ├── console.h           USB 串口配置命令
 │   │   ├── ota.h                A/B 双分区 OTA
-│   │   ├── provision.h          SoftAP 配网页
+│   │   ├── pairing.h           配对/签名纯逻辑（可主机单测）
+│   │   ├── provision.h          SoftAP 配对（配对码换 token）
 │   │   ├── power.h             MAX17048 电量计 + BQ25100 充电状态
 │   │   ├── imu.h               LIS2DW12 中断/轮询
 │   │   ├── camera.h            OV2640 DVP 抓拍
@@ -81,17 +82,43 @@ idf.py build
 idf.py -p /dev/ttyACM0 flash monitor   # USB 原生口即可烧录
 ```
 
-第一次烧完是“没配网”状态：红灯慢闪，灯带流水。两种配网方式：
+第一次烧完是“没配对”状态：红灯慢闪。配对是**一次性**的，配完设备拿一个 token，
+之后每次上传都用它签名（协议与威胁模型见仓库根目录 `配对协议.md`）。
 
-1. **SoftAP 网页**：板子自动开热点 `M35-xxxx`（密码 `butler1234`），手机/电脑连上后打开 `http://192.168.4.1/`，填 SSID / 密码 / 主机地址，保存后自动重启。
-2. **USB 串口**：插 USB 打开串口（115200，USB Serial/JTAG），直接敲命令，写进 NVS，不用重烧：
+**配对流程（推荐，三步）：**
+
+1. 烧完固件，看串口日志里那段方框：
+   ```
+   ========================================
+     Butler M35 M35-AABBCC
+     配对码: 123456
+     （串口输入 pair code 可再次显示）
+   ========================================
+   ```
+   紧接着会打印热点名和**一次性密码**：`热点 M35-AABBCC  密码 K7QM2PX9`。
+2. 电脑连这个热点（密码同上），在 `tools/` 下执行：
+   ```bash
+   python3 butler_node_receiver.py --pair 192.168.4.1 --code 123456 \
+       --ssid 家里的WiFi --wifi-pass 家里的WiFi密码
+   ```
+   成功会打印 `node=M35-AABBCC` 并把 token 写进 `tools/nodes.json`（0600）。设备 1.2 s 后重启、连家里 Wi-Fi。
+3. 断开热点，正常起服务：`python3 butler_node_receiver.py --port 8421`。
+
+**备用方式：手机浏览器**。连上热点后打开 `http://192.168.4.1/`，填配对码 / SSID / 密码 / 主机地址，同样走 `/pair`。
+
+**重新配对**：串口 `pair reset` → `reboot`。只走物理串口，不做二次认证——插着 USB 的人就是机主。
+
+**串口直配（不走配对码，调试用）**：`wifi` / `host` 仍然可用，但设备没有 token 时主机会 403；
+要么配对，要么主机端临时加 `--allow-anonymous`。
 
 ```
-m35> wifi MyHomeWiFi mypassword
+m35> pair code                       # 再显示一次配对码和热点密码
+m35> info                            # 含配对状态（token 只露前 8 位）
+m35> wifi MyHomeWiFi mypassword      # 直配 Wi-Fi（不产生 token）
 m35> host 192.168.1.10:8421
 m35> name 小豆
-m35> info
-m35> prov
+m35> prov                            # 手动再开一次热点
+m35> pair reset                      # 清 token，回到待配网
 m35> ota http://192.168.1.10:8421/m35.bin
 ```
 
@@ -102,8 +129,10 @@ m35> ota http://192.168.1.10:8421/m35.bin
 | `wifi <ssid> <password>` | 保存 Wi-Fi 凭证，重启生效 |
 | `host <ip:port>` | 保存主机地址，例如 `host 192.168.1.10:8421` |
 | `name <设备名>` | 给设备命名 |
-| `info` | 查看当前设备名 / SSID / 主机地址 |
-| `prov` | 手动再开一次 SoftAP 配网 |
+| `info` | 查看设备名 / SSID / 主机地址 / 配对状态（token 只显示前 8 位）/ 配对码 |
+| `pair code` | 再显示一次配对码（热点开着时连带热点密码与 `http://192.168.4.1/pair`） |
+| `pair reset` | 清除 token，重启后回到待配网；不动 ssid/pass/host |
+| `prov` | 手动再开一次 SoftAP 热点（**每次密码随机**，串口打印） |
 | `ota <url>` | A/B 分区 OTA 升级 |
 | `ir list` / `ir learn <名称>` / `ir send <名称>` / `ir delete <名称>` | 红外遥控学习、发送、列举、删除 |
 | `nfc read` / `nfc write text <内容>` / `nfc write uri <URI>` / `nfc prov` / `nfc stop` | NFC 标签读取、写 NDEF、进入配网模拟、停止 |

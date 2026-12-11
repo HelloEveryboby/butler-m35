@@ -3,6 +3,7 @@
 #include "../main/include/pcm.h"
 #include "../main/include/ir_protocol.h"
 #include "../main/include/ndef.h"
+#include "../main/include/pairing.h"
 #include "../main/include/record_guard.h"
 
 #include <assert.h>
@@ -626,6 +627,189 @@ static void test_record_guard(void)
     CHECK(rg_should_recover_fault(10, false, 10) == true, "自定义阈值 10：10% 恢复");
 }
 
+
+/* ---------------- 配对与签名 ---------------- */
+
+static void rng_zero(void *ctx, uint8_t *buf, size_t len)
+{
+    (void)ctx;
+    memset(buf, 0, len);
+}
+
+static uint8_t g_rng_byte = 0;
+static void rng_seq(void *ctx, uint8_t *buf, size_t len)
+{
+    (void)ctx;
+    for (size_t i = 0; i < len; i++) buf[i] = g_rng_byte++;
+}
+
+static void rng_ab(void *ctx, uint8_t *buf, size_t len)
+{
+    (void)ctx;
+    memset(buf, 0xAB, len);
+}
+
+static void test_pair_code(void)
+{
+    printf("[pair code]\n");
+    CHECK(pair_code_ok("123456", "123456"), "码正确通过");
+    CHECK(!pair_code_ok("123457", "123456"), "错一位拒绝");
+    CHECK(!pair_code_ok("12345", "123456"), "长度不足拒绝");
+    CHECK(!pair_code_ok("1234567", "123456"), "长度超出拒绝");
+    CHECK(!pair_code_ok("", "123456"), "空串拒绝");
+    CHECK(!pair_code_ok(NULL, "123456"), "NULL 输入拒绝");
+    CHECK(!pair_code_ok("123456", NULL), "NULL 期望值拒绝");
+
+    char code[PAIR_CODE_LEN + 1];
+    pair_code_gen(rng_zero, NULL, code);
+    CHECK(strcmp(code, "000000") == 0, "全零随机源 -> 000000");
+
+    g_rng_byte = 250;
+    pair_code_gen(rng_seq, NULL, code);
+    CHECK(strlen(code) == PAIR_CODE_LEN, "生成 6 位");
+    int digits = 1;
+    for (int i = 0; i < PAIR_CODE_LEN; i++) {
+        if (code[i] < '0' || code[i] > '9') digits = 0;
+    }
+    CHECK(digits, "全为十进制数字");
+}
+
+static void test_ap_pass(void)
+{
+    printf("[AC 热点密码]\n");
+    char pass[PAIR_AP_PASS_LEN + 1];
+    pair_ap_pass_gen(rng_zero, NULL, pass);
+    CHECK(strlen(pass) == PAIR_AP_PASS_LEN, "长度 8");
+    CHECK(strcmp(pass, "AAAAAAAA") == 0, "低 5 位全 0 -> AAAAAAAA");
+
+    g_rng_byte = 0;
+    pair_ap_pass_gen(rng_seq, NULL, pass);
+    CHECK(strlen(pass) == PAIR_AP_PASS_LEN, "序列随机源仍为 8 位");
+    int alpha = 1;
+    for (int i = 0; i < PAIR_AP_PASS_LEN; i++) {
+        if (!strchr("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", pass[i])) alpha = 0;
+    }
+    CHECK(alpha, "字符均在去混淆字母表内");
+}
+
+static void test_token(void)
+{
+    printf("[token]\n");
+    uint8_t raw[PAIR_TOKEN_LEN];
+    char hex[PAIR_TOKEN_HEX_LEN];
+    pair_token_gen(rng_ab, NULL, raw, hex);
+    CHECK(strlen(hex) == 64, "hex 长度 64");
+    CHECK(strcmp(hex, "abababababababababababababababab"
+                      "abababababababababababababababab") == 0, "hex 内容正确");
+    CHECK(raw[0] == 0xAB && raw[31] == 0xAB, "原始 32 字节已填");
+
+    uint8_t back[PAIR_TOKEN_LEN];
+    CHECK(pair_hex_decode(hex, back, sizeof(back)) == 0, "hex 可解回");
+    CHECK(memcmp(back, raw, sizeof(raw)) == 0, "解码结果一致");
+    CHECK(pair_hex_decode("abcd", back, sizeof(back)) != 0, "长度不符拒绝");
+    CHECK(pair_hex_decode("zzabababababababababababababababab"
+                          "abababababababababababababababab", back, sizeof(back)) != 0,
+          "非 hex 字符拒绝");
+}
+
+static void test_sign(void)
+{
+    printf("[签名]\n");
+    char canon[256];
+    CHECK(pair_sign_canonical(canon, sizeof(canon), "POST", "/ingest",
+                              "M35-AABBCC", 42, "audio") == 0, "签名串拼接成功");
+    CHECK(strcmp(canon, "POST\n/ingest\nM35-AABBCC\n42\naudio") == 0,
+          "签名串内容固定（换行分隔、无多余空格）");
+
+    char small[8];
+    CHECK(pair_sign_canonical(small, sizeof(small), "POST", "/ingest",
+                              "M35-AABBCC", 42, "audio") != 0, "缓冲不足拒绝");
+    CHECK(pair_sign_canonical(canon, sizeof(canon), "", "/ingest", "n", 1, "k") != 0,
+          "空 method 拒绝");
+
+    /* RFC 4231 TC2：key="Jefe" */
+    uint8_t mac[PAIR_HMAC_LEN];
+    pair_hmac_sha256((const uint8_t *)"Jefe", 4,
+                     (const uint8_t *)"what do ya want for nothing?", 28, mac);
+    char h[PAIR_TOKEN_HEX_LEN];
+    pair_hex_encode(mac, PAIR_HMAC_LEN, h);
+    CHECK(strcmp(h, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843") == 0,
+          "HMAC-SHA256 与 RFC 4231 测试向量一致");
+
+    /* token = 00 01 .. 1f，node=M35-AABBCC，seq=42 —— 期望值由 Python hmac 独立算出 */
+    uint8_t token[PAIR_TOKEN_LEN];
+    for (int i = 0; i < PAIR_TOKEN_LEN; i++) token[i] = (uint8_t)i;
+    char sig[PAIR_TOKEN_HEX_LEN];
+    pair_sign_hex(token, "POST", "/ingest", "M35-AABBCC", 42, "audio", sig);
+    CHECK(strcmp(sig, "f03b37503cbf6319aa0d3361fe564b036051e986763ef9e92020e04cfee37e0c") == 0,
+          "签名与主机侧独立实现一致");
+}
+
+static void test_auth_parse(void)
+{
+    printf("[Authorization 解析]\n");
+    pair_auth_t a;
+    const char *good = "M35 M35-AABBCC:42:"
+                       "f03b37503cbf6319aa0d3361fe564b036051e986763ef9e92020e04cfee37e0c";
+    CHECK(pair_auth_parse(good, &a) == 0, "合法头解析成功");
+    CHECK(strcmp(a.node, "M35-AABBCC") == 0, "node 提取正确");
+    CHECK(a.seq == 42, "seq 提取正确");
+    CHECK(strlen(a.mac) == 64, "mac 长度 64");
+
+    CHECK(pair_auth_parse("Basic abc", &a) != 0, "非 M35 方案拒绝");
+    CHECK(pair_auth_parse("M35", &a) != 0, "缺空格拒绝");
+    CHECK(pair_auth_parse("M35 :42:" "00000000000000000000000000000000"
+                          "00000000000000000000000000000000", &a) != 0, "空 node 拒绝");
+    CHECK(pair_auth_parse("M35 M35-AABBCC:x:"
+                          "00000000000000000000000000000000"
+                          "00000000000000000000000000000000", &a) != 0, "seq 非数字拒绝");
+    CHECK(pair_auth_parse("M35 M35-AABBCC:4294967296:"
+                          "00000000000000000000000000000000"
+                          "00000000000000000000000000000000", &a) != 0, "seq 溢出拒绝");
+    CHECK(pair_auth_parse("M35 M35-AAAAAAAAAAAAAAAA:1:"
+                          "00000000000000000000000000000000"
+                          "00000000000000000000000000000000", &a) != 0, "node 过长拒绝");
+    CHECK(pair_auth_parse("M35 M35-AABBCC:1:abcd", &a) != 0, "mac 长度不符拒绝");
+    CHECK(pair_auth_parse("M35 M35-AABBCC:1:"
+                          "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+                          "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", &a) != 0, "mac 非 hex 拒绝");
+    CHECK(pair_auth_parse("M35 M35-AABBCC:1:2:"
+                          "00000000000000000000000000000000"
+                          "00000000000000000000000000000000", &a) != 0, "多余冒号拒绝");
+    CHECK(pair_auth_parse(NULL, &a) != 0, "NULL 拒绝");
+}
+
+static void test_replay(void)
+{
+    printf("[seq 单调]\n");
+    CHECK(pair_seq_accept(0, false, 0), "首包 seq=0 接受");
+    CHECK(pair_seq_accept(5, true, 6), "递增接受");
+    CHECK(!pair_seq_accept(5, true, 5), "重复 seq 拒绝");
+    CHECK(!pair_seq_accept(5, true, 4), "回退 seq 拒绝");
+    CHECK(!pair_seq_accept(0xFFFFFFFFu, true, 0), "计数器到顶后 seq=0 被拒（不是回绕放行）");
+}
+
+static void test_pair_lock(void)
+{
+    printf("[配对锁]\n");
+    pair_lock_t l;
+    pair_lock_init(&l);
+    CHECK(!pair_lock_locked(&l, 1000), "初始未锁");
+
+    for (int i = 0; i < PAIR_MAX_FAILS - 1; i++) pair_lock_fail(&l, 1000);
+    CHECK(!pair_lock_locked(&l, 1000), "4 次失败仍未锁");
+
+    pair_lock_fail(&l, 1000);
+    CHECK(pair_lock_locked(&l, 1000), "第 5 次失败立刻锁定");
+    CHECK(pair_lock_locked(&l, 1000 + PAIR_LOCK_MS - 1), "锁定期内仍拒绝");
+    CHECK(!pair_lock_locked(&l, 1000 + PAIR_LOCK_MS), "到期自动解锁");
+
+    pair_lock_fail(&l, 5000);
+    CHECK(l.fails == 1, "锁定后计数从头开始");
+    pair_lock_ok(&l);
+    CHECK(l.fails == 0 && l.lock_until_ms == 0, "成功一次清零");
+}
+
 int main(void)
 {
     printf("Butler M35 host tests\n");
@@ -640,6 +824,13 @@ int main(void)
     test_ndef_type2();
     test_ndef_type4();
     test_record_guard();
+    test_pair_code();
+    test_ap_pass();
+    test_token();
+    test_sign();
+    test_auth_parse();
+    test_replay();
+    test_pair_lock();
 
     printf("\n%s (%d 项检查，%d 个失败)\n",
            g_fail ? "FAILED" : "ALL PASSED", g_checks, g_fail);

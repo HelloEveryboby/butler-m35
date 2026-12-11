@@ -35,3 +35,6 @@
 #define NVS_KEY_NAME           "dev_name"
 #define NVS_KEY_HOST           "host"     // "192.168.1.10:8421"
 #define NVS_KEY_SEQ            "seq"      // 分片序号，掉电续号
+#define NVS_KEY_TOKEN          "token"    // 32 B 配对 token，存在即已配对
+#define NVS_KEY_SECRET         "dev_secret" // 32 B 设备密钥（预留给后续派生用）
+#define NVS_KEY_CODE           "pair_code"  // 6 位十进制配对码（字符串）

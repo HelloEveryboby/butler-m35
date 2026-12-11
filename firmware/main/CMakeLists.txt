@@ -11,6 +11,7 @@ idf_component_register(
          "nfc.c"
          "ndef.c"
          "ota.c"
+         "pairing.c"
          "pcm.c"
          "record_guard.c"
          "power.c"

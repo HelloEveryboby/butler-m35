@@ -78,7 +78,50 @@ static int cmd_info(int argc, char **argv)
     }
     printf("name=%s ssid=%s host=%s\n", name[0] ? name : "(未命名)", ssid[0] ? ssid : "(未配置)",
            host[0] ? host : "(未配置)");
+
+    char token_hex[65] = "";
+    if (provision_token_hex(token_hex) == 0) {
+        /* 只露前 8 位，够对上主机记录，泄露也推不出 token */
+        char prefix[9] = { 0 };
+        memcpy(prefix, token_hex, 8);
+        printf("配对状态: 已配对  token=%s…\n", prefix);
+        memset(token_hex, 0, sizeof(token_hex));
+    } else {
+        printf("配对状态: 未配对\n");
+        printf("配对码: %s\n", provision_pair_code()[0] ? provision_pair_code()
+                                                      : "(尚未生成，重启后生成)");
+    }
+    if (provision_active() && provision_ap_pass()[0]) {
+        printf("配网热点密码: %s\n", provision_ap_pass());
+    }
     return 0;
+}
+
+/* pair code / pair reset —— 配对码与重配都只走物理串口 */
+static int cmd_pair(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "code") == 0) {
+        const char *code = provision_pair_code();
+        printf("配对码: %s\n", code[0] ? code : "(尚未生成，重启后生成)");
+        if (provision_active() && provision_ap_pass()[0]) {
+            printf("热点密码: %s\n", provision_ap_pass());
+            printf("配对地址: http://192.168.4.1/pair\n");
+        } else {
+            printf("当前没开热点：输入 prov 开启，或 `pair reset` 后重启
+");
+        }
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "reset") == 0) {
+        if (provision_pair_reset() != 0) {
+            printf("清除 token 失败\n");
+            return 1;
+        }
+        printf("token 已清除，重启后进入待配网（reboot）\n");
+        return 0;
+    }
+    printf("用法: pair code | pair reset\n");
+    return 1;
 }
 
 static int cmd_ota(int argc, char **argv)
@@ -102,7 +145,8 @@ static int cmd_prov(int argc, char **argv)
         printf("配网热点启动失败\n");
         return 1;
     }
-    printf("热点 M35-xxxx 已开启，密码 %s，浏览器打开 http://192.168.4.1/\n", "butler1234");
+    printf("热点 M35-xxxx 已开启，一次性密码 %s\n配对码 %s，浏览器打开 http://192.168.4.1/\n",
+           provision_ap_pass(), provision_pair_code());
     return 0;
 }
 
@@ -198,6 +242,8 @@ int console_start(void)
                                        .func = &cmd_ir };
     const esp_console_cmd_t nfc_cmd = { .command = "nfc", .help = "NFC read/write/prov/stop",
                                         .func = &cmd_nfc };
+    const esp_console_cmd_t pair_cmd = { .command = "pair", .help = "pair code / pair reset",
+                                         .func = &cmd_pair };
     esp_console_cmd_register(&wifi_cmd);
     esp_console_cmd_register(&host_cmd);
     esp_console_cmd_register(&name_cmd);
@@ -206,6 +252,7 @@ int console_start(void)
     esp_console_cmd_register(&prov_cmd);
     esp_console_cmd_register(&ir_cmd);
     esp_console_cmd_register(&nfc_cmd);
+    esp_console_cmd_register(&pair_cmd);
 
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
     ESP_LOGI(TAG, "console on USB Serial/JTAG");

@@ -377,13 +377,18 @@ void app_main(void)
     }
 
     uploader_init();
-    console_start();                               // USB：wifi/host/prov/ota/ir/nfc/info
+    console_start();                               // USB：wifi/host/prov/ota/ir/nfc/pair/info
+    provision_pair_init();                         // 首启生成 dev_secret + 配对码，串口打印
     if (xTaskCreate(ui_task, "ui", 4096, NULL, 3, NULL) != pdPASS) {
         ESP_LOGE(TAG, "ui task create failed");
     }
     bool prov_mode = false;
-    if (net_start() != 0) {
-        ESP_LOGW(TAG, "no Wi-Fi config, starting SoftAP provisioning");
+    if (!provision_paired()) {
+        /* 没配对过：先配对，配对成功才写 ssid/pass 并重启 */
+        ESP_LOGW(TAG, "未配对：进入 SoftAP 配对模式");
+        if (provision_start() == 0) prov_mode = true;
+    } else if (net_start() != 0) {
+        ESP_LOGW(TAG, "Wi-Fi 配置缺失，回到 SoftAP 配对模式");
         if (provision_start() == 0) prov_mode = true;
     }
 
