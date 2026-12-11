@@ -5,3 +5,7 @@ firmware/test/host_test
 build/
 *.zip
 .build-docs/
+src/route_run*.log
+tools/nodes.json
+tools/inbox/
+tools/sim_out/
