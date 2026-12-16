@@ -309,12 +309,16 @@ static void ui_task(void *arg)
         }
 
         switch (power_key_take_event()) {
-        case PWR_KEY_SHORT:                         // 点一下 = 关机（开机是同一下）
+        case PWR_KEY_POWER_OFF:                     // 按住 10 s = 直接断电
             if (s_record_req) s_record_req = false;
-            ESP_LOGI(TAG, "power key: shutdown");
+            ESP_LOGI(TAG, "power key: hold 10s -> shutdown");
             power_key_power_off();
             break;
-        case PWR_KEY_LONG:                          // 按住 1.5 s = 打开 AI 接收
+        case PWR_KEY_SHORT:                         // 短按不再关机，只提示
+            ESP_LOGI(TAG, "power key: short press ignored (3s wake / 10s off)");
+            ui_bar_pattern(4);
+            break;
+        case PWR_KEY_WAKE:                          // 按住 3 s = 唤醒 Butler / 打开 AI 接收
             if (s_state == ST_IDLE) {
                 if (spawn_record_task()) ESP_LOGI(TAG, "AI receive start");
             }
@@ -409,5 +413,15 @@ void app_main(void)
         ESP_LOGE(TAG, "sensor task create failed");
     }
 
-    ESP_LOGI(TAG, "ready: SW1(右侧) 短按=录音开关，双击=听回复，长按=抓拍；SW2(右侧)=电源键；灯带 3 灯");
+    if (net_connected()) {
+        static char boot[768];
+        if (uploader_fetch_bootstrap(boot, sizeof(boot)) == 0) {
+            ESP_LOGI(TAG, "bootstrap: %s", boot);
+        }
+        ESP_LOGI(TAG, "link tier=%s mask=0x%02x host=%s", net_tier_name(),
+                 (unsigned)net_present_mask(), net_host_ip());
+    }
+
+    ESP_LOGI(TAG, "ready: SW1(右侧) 短按=录音开关，双击=听回复，长按=抓拍；"
+                  "SW2(右侧)=电源键（3 s 唤醒 Butler / 10 s 断电 / 短按无动作）；灯带 3 灯");
 }

@@ -4,6 +4,7 @@
 板子（firmware/）通过 HTTP 与这个服务通信：
   POST /pair     配对：设备开热点时由本脚本调用，用配对码换 token（设备侧实现）
   POST /ingest   收到 WAV 分片，落盘到 inbox/；带 HMAC 签名则校验
+  GET  /bootstrap 开机握手：会话 id、语速倍率、上下文包规模（设备不重复探测）
   GET  /command  告诉板子要不要说话：{"speak":1} 或 {"speak":0}
   GET  /speak    返回 outbox/ 里最新一个 WAV 给板子播放
 
@@ -49,6 +50,24 @@ _speak_round = 0
 _delivered: dict[str, float] = {}
 _nodes: dict[str, dict] = {}
 _allow_anonymous = False
+
+# 开机握手下发给设备的东西；都能用环境变量覆盖，避免写死在代码里
+SESSION_ID = os.environ.get("BUTLER_SESSION_ID") or time.strftime("%Y%m%d-%H%M%S")
+SPEECH_RATE = float(os.environ.get("BUTLER_SPEECH_RATE", "1.0") or 1.0)
+GREET_TEXT = os.environ.get("BUTLER_GREET", "我在。")
+CONTEXT_PACK = os.environ.get(
+    "BUTLER_CONTEXT_PACK",
+    os.path.join(os.path.expanduser("~"), "Butler", ".butler", "context_pack.md"),
+)
+
+
+def context_pack_chars() -> int:
+    """Butler 那边的仓库预热包有多大；拿不到就回 0，不影响握手。"""
+    try:
+        with open(CONTEXT_PACK, "r", encoding="utf-8") as f:
+            return len(f.read())
+    except OSError:
+        return 0
 
 
 # ---------------------------------------------------------------- 节点台账
@@ -260,6 +279,25 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ GET
 
     def do_GET(self):
+        if self.path == "/bootstrap":
+            node = self.headers.get("X-Node-Id", "")
+            with _state_lock:
+                known = node in _nodes
+                seq = _nodes.get(node, {}).get("last_seq", 0)
+            if not known:
+                self._reject(403, "unknown node", hint="先在手机上 --pair 配对一次")
+                return
+            self._json(200, {
+                "node": node,
+                "session": SESSION_ID,
+                "rate": SPEECH_RATE,
+                "greet": GREET_TEXT,
+                "pack_chars": context_pack_chars(),
+                "seq": seq,
+                "ts": int(time.time()),
+            })
+            return
+
         if self.path == "/command":
             node = self.headers.get("X-Node-Id", "unknown")
             with _state_lock:

@@ -1,4 +1,4 @@
-// power_key.c —— 电源键锁存与关机
+// power_key.c —— 电源键锁存 + 按键节拍（3 s 唤醒 / 10 s 断电）
 //
 // 电路（见 PCB_电源键补丁.md）：
 //   VBAT --[R30 100k]-- Q1(AO3401A) 栅极 --[R31 10k]-- 按键 -- GND
@@ -7,7 +7,9 @@
 //                                          |
 //                                     GPIO3 (PIN_PWR_HOLD)
 // 上电瞬间按键把栅极拉低 -> Q1 导通 -> 3.3V 起来 -> 固件 20ms 内把 GPIO3 拉低自锁；
-// 松键后靠 GPIO 维持。长按 3s -> GPIO 改成高阻 -> 松键即断电。
+// 松键后靠 GPIO 维持。按住 10 s -> GPIO 改高阻 -> 电荷放掉即断电。
+//
+// 时长判定全部交给 power_key_logic.c（纯函数），这里只管采样、锁存和点灯。
 #include "power_key.h"
 #include "board_pins.h"
 #include "ui.h"
@@ -22,10 +24,9 @@ static const char *TAG = "pwrkey";
 
 #if POWER_KEY_ENABLE
 static volatile uint32_t s_press_ms = 0;
-static volatile bool     s_long_fired = false;
-static volatile bool     s_armed = false;      // 开机那次按压不放行，避免刚上电就判成"关机"
 static volatile pwr_key_event_t s_event = PWR_KEY_NONE;
 static bool s_holding = false;
+static pwr_logic_t s_logic;
 
 static void latch_on(void)
 {
@@ -49,6 +50,35 @@ static void latch_release(void)
     s_holding = false;
 }
 
+/* 把纯逻辑的动作翻译成对外事件 + 灯语 */
+static void emit(pwr_action_t act, uint32_t held_ms)
+{
+    switch (act) {
+    case PWR_ACT_WAKE:
+        s_event = PWR_KEY_WAKE;
+        ESP_LOGI(TAG, "hold %lu ms -> wake Butler", (unsigned long)held_ms);
+        ui_led_pattern(1);                    // 绿灯常亮 = 正在听
+        break;
+    case PWR_ACT_POWER_OFF:
+        s_event = PWR_KEY_POWER_OFF;
+        ESP_LOGW(TAG, "hold %lu ms -> power off", (unsigned long)held_ms);
+        ui_led_pattern(0);
+        break;
+    case PWR_ACT_RELEASE:
+        s_event = PWR_KEY_RELEASE;
+        ESP_LOGI(TAG, "release after wake -> stop & upload");
+        break;
+    case PWR_ACT_SHORT:
+        s_event = PWR_KEY_SHORT;
+        ESP_LOGI(TAG, "short press %lu ms (ignored: 3 s wake / 10 s off)",
+                 (unsigned long)held_ms);
+        break;
+    case PWR_ACT_NONE:
+    default:
+        break;
+    }
+}
+
 static void key_task(void *arg)
 {
     (void)arg;
@@ -58,33 +88,17 @@ static void key_task(void *arg)
         bool now = prev;
         bool sampled = false;
         if (ui_power_key_pressed(&sampled) == 0) now = sampled;
-        /* I²C 抖动时保持上一状态，不能误判为松键或关机。 */
-        if (now && !prev) {                               // 按下沿
+        /* I²C 抖动时保持上一状态，不能误判成按下或松键。 */
+        if (now && !prev) {
             t0 = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
             s_press_ms = t0;
-            s_long_fired = false;
-        } else if (s_armed && now && !s_long_fired) {
-            uint32_t held = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) - t0;
-            if (held >= POWER_KEY_LONG_MS) {               // 按住 1.5 s → AI 接收
-                s_long_fired = true;
-                s_event = PWR_KEY_LONG;
-                ESP_LOGI(TAG, "hold 1.5s -> AI receive");
-                ui_led_pattern(1);                        // 绿灯常亮 = 正在听
-            }
-        } else if (!now && prev) {                        // 松开
-            uint32_t held = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) - t0;
-            if (!s_armed) {                               // 开机那次按压：只放行，不上报
-                if (held >= POWER_KEY_HOLD_BOOT_MS) {
-                    ESP_LOGW(TAG, "boot press too long, ignored");
-                }
-                s_armed = true;
-            } else if (s_long_fired) {                    // 长按松开 → 结束 AI 接收
-                s_event = PWR_KEY_RELEASE;
-                ESP_LOGI(TAG, "release -> stop AI receive");
-            } else if (held >= POWER_KEY_MIN_MS) {        // 短按松开 → 关机
-                s_event = PWR_KEY_SHORT;
-                ESP_LOGI(TAG, "short press -> power off");
-            }
+        }
+        uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+        pwr_action_t act = pwr_logic_tick(&s_logic, now, now_ms);
+        if (act != PWR_ACT_NONE) {
+            emit(act, now_ms - t0);
+        }
+        if (!now && prev) {
             s_press_ms = 0;
         }
         prev = now;
@@ -98,7 +112,14 @@ int power_key_init(void)
 #if POWER_KEY_ENABLE
     /* 自锁必须先于 I²C 和外设初始化；V2 的按键检测稍后再走 AW9523B。 */
     latch_on();
-    ESP_LOGI(TAG, "power latch held on GPIO%d, key sense on AW9523B P1_7", PIN_PWR_HOLD);
+    /* 上电时按键十有八九还按着：先不放行，等这次松手之后再认按键，
+     * 否则"开机那一下"会被当成短按/长按处理。 */
+    bool held_now = true;
+    bool sampled = false;
+    if (ui_power_key_pressed(&sampled) == 0) held_now = sampled;
+    pwr_logic_init(&s_logic, !held_now);
+    ESP_LOGI(TAG, "power latch held on GPIO%d, key sense on AW9523B P1_7, armed=%d",
+             PIN_PWR_HOLD, (int)!held_now);
 #endif
     return 0;
 }
