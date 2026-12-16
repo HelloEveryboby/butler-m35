@@ -5,6 +5,8 @@
 #include "../main/include/ndef.h"
 #include "../main/include/pairing.h"
 #include "../main/include/record_guard.h"
+#include "../main/include/power_key_logic.h"
+#include "../main/include/link_policy.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -810,6 +812,77 @@ static void test_pair_lock(void)
     CHECK(l.fails == 0 && l.lock_until_ms == 0, "成功一次清零");
 }
 
+/* ---------------- 电源键时长：3 s 唤醒 / 10 s 断电 / 短按不关机 ---------------- */
+static void test_power_key(void)
+{
+    printf("[power key]\n");
+    pwr_logic_t st;
+
+    /* 开机那一下：按键还按着，全程不动作，松手后才放行 */
+    pwr_logic_init(&st, false);
+    CHECK(pwr_logic_tick(&st, true, 0) == PWR_ACT_NONE, "开机按压不动作");
+    CHECK(pwr_logic_tick(&st, true, 5000) == PWR_ACT_NONE, "开机按压 5 s 也不唤醒");
+    CHECK(pwr_logic_tick(&st, true, 12000) == PWR_ACT_NONE, "开机按压 12 s 也不断电");
+    CHECK(pwr_logic_tick(&st, false, 12200) == PWR_ACT_NONE, "开机按压松手只放行");
+
+    /* 3 s 唤醒，松手结束 */
+    CHECK(pwr_logic_tick(&st, true, 20000) == PWR_ACT_NONE, "按下沿无动作");
+    CHECK(pwr_logic_tick(&st, true, 22999) == PWR_ACT_NONE, "2.999 s 还不唤醒");
+    CHECK(pwr_logic_tick(&st, true, 23000) == PWR_ACT_WAKE, "整 3 s 唤醒");
+    CHECK(pwr_logic_tick(&st, true, 24000) == PWR_ACT_NONE, "唤醒只报一次");
+    CHECK(pwr_logic_tick(&st, false, 24100) == PWR_ACT_RELEASE, "松手结束接收");
+
+    /* 10 s 立即断电，不等松手 */
+    CHECK(pwr_logic_tick(&st, true, 30000) == PWR_ACT_NONE, "再次按下");
+    CHECK(pwr_logic_tick(&st, true, 33000) == PWR_ACT_WAKE, "3 s 先唤醒");
+    CHECK(pwr_logic_tick(&st, true, 39999) == PWR_ACT_NONE, "9.999 s 还没断电");
+    CHECK(pwr_logic_tick(&st, true, 40000) == PWR_ACT_POWER_OFF, "整 10 s 立即断电");
+    CHECK(pwr_logic_tick(&st, true, 43000) == PWR_ACT_NONE, "断电只报一次");
+
+    /* 短按不再关机 */
+    pwr_logic_init(&st, true);
+    CHECK(pwr_logic_tick(&st, true, 50000) == PWR_ACT_NONE, "短按按下");
+    CHECK(pwr_logic_tick(&st, false, 50600) == PWR_ACT_SHORT, "600 ms 松手只回报短按");
+
+    /* 抖动过滤 */
+    CHECK(pwr_logic_tick(&st, true, 51000) == PWR_ACT_NONE, "抖动按下");
+    CHECK(pwr_logic_tick(&st, false, 51200) == PWR_ACT_NONE, "200 ms 抖动不算短按");
+}
+
+/* ---------------- 链路分档：wifi > 热点 > eSIM ---------------- */
+static void test_link_policy(void)
+{
+    printf("[link policy]\n");
+    CHECK(link_tier_available(LINK_LAN_DIRECT), "同网直连可用");
+    CHECK(link_tier_available(LINK_HOTSPOT), "热点可用");
+    CHECK(!link_tier_available(LINK_ESIM), "eSIM 无硬件，不可用");
+    CHECK(link_choose(LINK_BIT(LINK_ESIM)) == LINK_NONE, "只有 eSIM 时选不出链路");
+    CHECK(link_choose(LINK_BIT(LINK_ESIM) | LINK_BIT(LINK_HOTSPOT)) == LINK_HOTSPOT, "热点优先于 eSIM");
+    CHECK(link_choose(LINK_BIT(LINK_HOTSPOT) | LINK_BIT(LINK_LAN_DIRECT)) == LINK_LAN_DIRECT,
+          "wi-fi 优先于热点");
+    CHECK(link_choose(LINK_BIT(LINK_LAN_RELAY) | LINK_BIT(LINK_LAN_DIRECT)) == LINK_LAN_DIRECT,
+          "同网优先于跨网中继");
+    CHECK(link_choose(LINK_ALL_BITS) == LINK_LAN_DIRECT, "全部在场取最优");
+    CHECK(link_choose(0) == LINK_NONE, "没有链路返回 none");
+
+    CHECK(strcmp(link_tier_name(LINK_LAN_DIRECT), "lan_direct") == 0, "档位名字");
+    CHECK(strcmp(link_tier_name(LINK_ESIM), "esim") == 0, "eSIM 名字");
+    CHECK(link_tier_rank(LINK_LAN_DIRECT) < link_tier_rank(LINK_HOTSPOT), "档位排序");
+    CHECK(link_tier_rank(LINK_HOTSPOT) < link_tier_rank(LINK_ESIM), "热点排在 eSIM 前");
+
+    CHECK(link_same_subnet_24("192.168.1.20", "192.168.1.10"), "同 /24");
+    CHECK(!link_same_subnet_24("192.168.1.20", "192.168.2.10"), "不同 /24");
+    CHECK(link_same_subnet_24("10.0.0.5", "10.0.0.200"), "10 网段同 /24");
+    CHECK(!link_same_subnet_24("1.2.3.4:8421", "1.2.3.5"), "带端口不算 IP");
+    CHECK(!link_same_subnet_24("300.1.1.1", "300.1.1.2"), "越界段判失败");
+    CHECK(!link_same_subnet_24("", "1.2.3.4"), "空串判失败");
+
+    CHECK(link_tier_for(false, false, true) == LINK_NONE, "未联网无档位");
+    CHECK(link_tier_for(true, false, true) == LINK_LAN_DIRECT, "同网 → 直连");
+    CHECK(link_tier_for(true, false, false) == LINK_LAN_RELAY, "不同网 → 中继");
+    CHECK(link_tier_for(true, true, false) == LINK_HOTSPOT, "热点 → 热点档");
+}
+
 int main(void)
 {
     printf("Butler M35 host tests\n");
@@ -831,6 +904,8 @@ int main(void)
     test_auth_parse();
     test_replay();
     test_pair_lock();
+    test_power_key();
+    test_link_policy();
 
     printf("\n%s (%d 项检查，%d 个失败)\n",
            g_fail ? "FAILED" : "ALL PASSED", g_checks, g_fail);

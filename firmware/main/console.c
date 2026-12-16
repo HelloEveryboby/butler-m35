@@ -1,6 +1,7 @@
 #include "console.h"
 #include "app_config.h"
 #include "ir.h"
+#include "net.h"
 #include "nfc.h"
 #include "ota.h"
 #include "provision.h"
@@ -124,6 +125,24 @@ static int cmd_pair(int argc, char **argv)
     return 1;
 }
 
+/* 链路：link 查看档位 / link hotspot 0|1 标记当前是否连的是手机热点 */
+static int cmd_link(int argc, char **argv)
+{
+    if (argc == 3 && strcmp(argv[1], "hotspot") == 0) {
+        bool on = (strcmp(argv[2], "1") == 0) || (strcmp(argv[2], "on") == 0);
+        net_set_hotspot(on);
+        printf("hotspot=%d，档位=%s\n", (int)on, net_tier_name());
+        return 0;
+    }
+    printf("档位   : %s\n", net_tier_name());
+    printf("设备 IP: %s\n", net_ip());
+    printf("主机 IP: %s\n", net_host_ip());
+    printf("优先级 : lan_direct > lan_relay > hotspot > esim\n");
+    printf("esim   : %s\n", link_tier_available(LINK_ESIM) ? "可用" : "不可用（V2 无 modem）");
+    printf("用法   : link hotspot 0|1  标记当前是否连手机热点\n");
+    return 0;
+}
+
 static int cmd_ota(int argc, char **argv)
 {
     if (argc < 2) {
@@ -234,6 +253,8 @@ int console_start(void)
                                          .func = &cmd_name };
     const esp_console_cmd_t info_cmd = { .command = "info", .help = "查看配置",
                                          .func = &cmd_info };
+    const esp_console_cmd_t link_cmd = { .command = "link", .help = "链路档位 / link hotspot 0|1",
+                                         .func = &cmd_link };
     const esp_console_cmd_t ota_cmd = { .command = "ota", .help = "HTTP(S) OTA 升级",
                                         .func = &cmd_ota };
     const esp_console_cmd_t prov_cmd = { .command = "prov", .help = "开启 SoftAP 配网",
@@ -248,6 +269,7 @@ int console_start(void)
     esp_console_cmd_register(&host_cmd);
     esp_console_cmd_register(&name_cmd);
     esp_console_cmd_register(&info_cmd);
+    esp_console_cmd_register(&link_cmd);
     esp_console_cmd_register(&ota_cmd);
     esp_console_cmd_register(&prov_cmd);
     esp_console_cmd_register(&ir_cmd);

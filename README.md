@@ -18,6 +18,17 @@ V2.0 把主控换成 **ESP32-S3-WROOM-1-N16R8 模组**（八线 PSRAM 占 IO33�
 | **外壳** | 导光条/LED/IR/NFC 位置改为从板模型推导（原来写死在 `case.py`，V2 换了 LED 位置后差 4 mm），灯带加宽到 2.2 mm 覆盖 D2 的偏移 |
 | **文档** | 全部改到 V2 口径；设计说明 PDF 改为 `make pdf` 从 Markdown 重出，不再手工排版 |
 
+## V2.2 这一轮（按键时长与链路分档）
+
+| 方向 | 改了什么 |
+| --- | --- |
+| **电源键** | 语义重定：≥3 s 唤醒 Butler（AI 接收）、≥10 s 立即断电（不等松手）、短按不再关机只回报、<0.4 s 抖动过滤；判定抽成 `power_key_logic.c` 纯函数，主机可断言（新增 20 项） |
+| **链路分档** | 新 `link_policy.h/.c`：同网直连 > 跨网中继 > 手机热点 > eSIM；设备与主机是否同网按 /24 比较；`link` 串口命令可查看与标记热点 |
+| **eSIM 的实话** | V2 板上没有 modem/SIM，`link_tier_available(LINK_ESIM)` 恒为 false，选路永远跳过；V3 加模组后只改这张能力表 |
+| **开机握手** | 联网后 `GET /bootstrap` 向主机要会话 id、语速倍率、上下文包规模，设备不必反复探测；对应接收端新增端点（未配对返回 403） |
+
+详见 `V2.2_按键与链路.md`。
+
 ## 规格
 
 | 项目 | 参数 |
@@ -167,7 +178,7 @@ python3 tools/butler_node_receiver.py --port 8421
 不接硬件也能验证：
 
 ```bash
-make fw-test                                  # 250 项断言（WAV/位深转换/IR/NDEF/录音守卫/配对签名）
+make fw-test                                  # 291 项断言（WAV/位深转换/IR/NDEF/录音守卫/配对签名）
 make fw-check                                 # 固件结构自检（include、声明实现、括号、CMake 覆盖）
 python3 tools/butler_node_receiver.py --port 8421 &   # 主机接收端
 python3 tools/node_sim.py --host 127.0.0.1:8421       # 模拟板子（未配对时需接收端 --allow-anonymous）

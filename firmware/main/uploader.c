@@ -260,3 +260,43 @@ int uploader_playback_if_requested(void)
     if (uploader_poll_command(&speak) != 0) return -1;
     return speak ? uploader_fetch_speech() : 0;
 }
+
+/* 开机握手：拉一小段 JSON，主机侧用它告诉设备"这轮从哪继续、语速多少"。
+ * 拿不到不算故障（主机还没起、或者没配对），返回 -1 让调用方只打日志。 */
+int uploader_fetch_bootstrap(char *buf, size_t len)
+{
+    if (!buf || len < 2) return -1;
+    buf[0] = '\0';
+    if (!net_connected()) return -1;
+
+    char url[128];
+    build_url(url, sizeof(url), "/bootstrap");
+
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .method = HTTP_METHOD_GET,
+        .timeout_ms = 6000,
+        .buffer_size = 512,
+    };
+    esp_http_client_handle_t cli = esp_http_client_init(&cfg);
+    if (!cli) return -1;
+    esp_http_client_set_header(cli, "X-Node-Id", s_node);
+
+    int ret = -1;
+    if (esp_http_client_open(cli, 0) == ESP_OK) {
+        esp_http_client_fetch_headers(cli);
+        int code = esp_http_client_get_status_code(cli);
+        if (code == 200) {
+            int n = esp_http_client_read(cli, buf, (int)(len - 1));
+            if (n > 0) {
+                buf[n] = '\0';
+                ret = 0;
+            }
+        } else {
+            ESP_LOGI(TAG, "/bootstrap -> %d（未配对或主机未起，跳过）", code);
+        }
+        esp_http_client_close(cli);
+    }
+    esp_http_client_cleanup(cli);
+    return ret;
+}

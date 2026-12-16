@@ -16,6 +16,8 @@ idf_component_register(
          "record_guard.c"
          "power.c"
          "power_key.c"
+         "power_key_logic.c"
+         "link_policy.c"
          "pn532.c"
          "provision.c"
          "storage.c"
