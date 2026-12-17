@@ -1,12 +1,12 @@
 ﻿位号,型号/规格,封装,面,焊盘数,说明
 U1,ESP32-S3-WROOM-1-N16R8,ESP32-S3-WROOM-1,top,41,官方模组：16MB QIO Flash + 8MB Octal PSRAM，集成 2.4GHz 天线
-U3,KLMBG1REWF-B04P,BGA-153 11.5x13,top,144,32GB eMMC5.1
+U3,KLMBG1REWF-B04P,BGA-153 11.5x13,top,153,32GB eMMC5.1；14×14 窗口框球阵 0.50mm 球距，4-bit HS-DDR 52MHz（DS 悬空）
 J1,FH12-24S-0.5SH,FPC-24P 0.5mm,top,26,OV2640 模组排线
 U4,ICS-43434,LGA 3.5x2.65,top,8,I2S 24bit 数字麦克风
 U5,MAX98357AETE+T,TQFN-16 3x3,top,17,I2S 3.2W 数字功放
 U6,AW9523B,QFN-24 4x4,top,25,16 路 PWM/GPIO，I2C
 U7,LIS2DW12,LGA-12 2x2,top,8,3 轴加速度计 1.6µA
-U8,BQ25100,WCSP-9 1.6x2.1,top,9,500mA 线性充电，带 NTC
+U8,BQ25100,WCSP-9 1.6x2.1,top,9,250mA 线性充电（ISET 2.2k），带 NTC；原标注 500mA 超出器件上限
 U10,TPS62132RGTR,VQFN-16 3x3,top,17,固定 3.3V/3A 同步 Buck，满足 Wi-Fi+eMMC+NFC+IR 并发
 U9,MAX17048,TDFN-8 2x2,top,8,I2C 电量计
 U11,USBLC6-2SC6,SOT-23-6,top,6,USB D± ESD
@@ -36,7 +36,7 @@ R13,2.2k,0402,top,2,
 R14,10k,0402,top,2,
 R15,10k,0402,top,2,
 R16,10k,0402,top,2,
-R17,100k,0402,top,2,
+R17,5.1k,0402,top,2,
 R18,5.1k,0402,top,2,
 R19,10k,0402,top,2,
 C1,1uF,0402,top,2,
@@ -61,6 +61,7 @@ C19,1uF,0402,top,2,
 C20,100nF,0402,top,2,
 C21,1uF,0402,top,2,
 C22,100nF,0402,top,2,
+C48,1uF,0402,top,2,
 TP1,TP,TP 1.0,top,1,测试点
 TP2,TP,TP 1.0,top,1,测试点
 TP3,TP,TP 1.0,top,1,测试点
@@ -69,6 +70,7 @@ Q1,AO3401A,SOT-23,top,3,P-MOS 高侧开关（电源键）
 R30,100k,0402,top,2,
 D5,开关二极管 0402,0402,top,2,电源键隔离二极管（阳极栅极 / 阴极 PWR_KEY）
 R32,10k,0402,top,2,
+D7,开关二极管 0402,0402,top,2,自锁二极管：阳极栅极侧，阴极 GPIO3
 R36,100k,0402,top,2,
 R37,100k,0402,top,2,
 C25,10uF,0402,top,2,

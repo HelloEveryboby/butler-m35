@@ -45,6 +45,11 @@ def obstacles_for(net, bcu=False):
 def zone(net, extra_cut=(), bcu=False):
     poly = board_poly().buffer(-0.35, 8)
     cuts = [obstacles_for(net, bcu=bcu)]
+    # 后加的位号（D7/C48）离既有焊盘太近，铺铜额外退让 0.35 mm，避免压焊盘
+    for p_ in B.all_pads():
+        if p_["ref"] in ("D7", "C48"):
+            cuts.append(box(p_["x"] - p_["w"] / 2 - 0.35, p_["y"] - p_["h"] / 2 - 0.35,
+                            p_["x"] + p_["w"] / 2 + 0.35, p_["y"] + p_["h"] / 2 + 0.35))
     if extra_cut:
         cuts.append(unary_union(extra_cut))
     out = poly.difference(unary_union(cuts))

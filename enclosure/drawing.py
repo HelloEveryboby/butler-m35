@@ -147,7 +147,7 @@ def section(ax, ox, oy):
     ax.add_patch(patches.Rectangle((x0 + 21, oy), 1.2, C.Z_PART, fc="#d8dde2", ec=INK, lw=0.4))
     # 电池
     ax.add_patch(patches.Rectangle((x0 + 2.2, oy + 1.2), 18, 4.0, fc="#e8d3d3", ec=INK, lw=0.4))
-    ax.text(x0 + 11, oy + 3.2, "LiPo 32×26×4.0（3000 mAh）", ha="center", va="center",
+    ax.text(x0 + 11, oy + 3.2, "LiPo 32×26×4.0（约 300 mAh）", ha="center", va="center",
             fontsize=2.9, fontproperties=fp)
     # 支撑柱
     ax.add_patch(patches.Rectangle((x0 + 1.2, oy + 1.2), 2.0, C.Z_BOARD - 1.25, fc="#cfd5da", ec=INK, lw=0.4))
