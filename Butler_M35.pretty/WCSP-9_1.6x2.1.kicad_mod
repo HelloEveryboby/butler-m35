@@ -1,6 +1,6 @@
 (footprint "WCSP-9_1.6x2.1" (version 20240108) (generator "butler_build") (generator_version "8.0")
   (layer "F.Cu")
-  (descr "500mA 线性充电，带 NTC")
+  (descr "250mA 线性充电（ISET 2.2k），带 NTC；原标注 500mA 超出器件上限")
   (attr smd)
   (solder_mask_margin 0.05)
   (fp_rect (start -0.8 -1.05) (end 0.8 1.05) (stroke (width 0.12) (type solid)) (fill none) (layer "F.SilkS"))

@@ -155,14 +155,21 @@ def main():
         counts[os.path.basename(f)] = (t.count("D01"), t.count("D03"))
     seg_l1 = sum(1 for s in R["segs"] if s[1] == 0)
     seg_l4 = sum(1 for s in R["segs"] if s[1] == 1)
+    seg_l3 = sum(1 for s in R["segs"] if s[1] == 2)
+    seg_l3b = sum(1 for s in R["segs"] if s[1] == 3)
     check("Gerber 顶层走线段数", counts.get("Butler_M35-F_Cu.gbr", (0, 0))[0] == seg_l1, str(counts.get("Butler_M35-F_Cu.gbr")))
     check("Gerber 底层走线 + GND 铺铜段数",
           counts.get("Butler_M35-B_Cu.gbr", (0, 0))[0] == seg_l4 + zone_d01(Z["bcu"]),
           f'{counts.get("Butler_M35-B_Cu.gbr")} / 走线 {seg_l4} + 铺铜 {zone_d01(Z["bcu"])}')
     inc = counts.get("Butler_M35-In1_Cu.gbr", (0, 0))[0]
-    check("Gerber 内层为区域填充（无独立走线）", inc > 1000, f"In1 轮廓段 {inc}")
-    check("Gerber 文件齐全（9 层 + 钻孔）",
-          len(glob.glob(os.path.join(gdir, "*.gbr"))) == 9 and
+    check("Gerber In1 为区域填充（无独立走线）", inc > 1000, f"In1 轮廓段 {inc}")
+    i2 = counts.get("Butler_M35-In2_Cu.gbr", (0, 0))[0]
+    i3 = counts.get("Butler_M35-In3_Cu.gbr", (0, 0))[0]
+    check("Gerber In2/In3 为信号层", i2 == seg_l3 and i3 == seg_l3b, f"In2 {i2}/{seg_l3} In3 {i3}/{seg_l3b}")
+    i4 = counts.get("Butler_M35-In4_Cu.gbr", (0, 0))[0]
+    check("Gerber In4 为区域填充（无独立走线）", i4 > 1000, f"In4 轮廓段 {i4}")
+    check("Gerber 文件齐全（11 层 + 钻孔）",
+          len(glob.glob(os.path.join(gdir, "*.gbr"))) == 11 and
           os.path.exists(os.path.join(gdir, "Butler_M35.drl")), "9 个 gbr + 1 个 drl")
 
     # 制造文件交叉核对：BOM / 坐标 / 钻孔 / Gerber 与模型逐项对齐

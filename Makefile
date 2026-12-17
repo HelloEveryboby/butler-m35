@@ -1,7 +1,7 @@
 PY ?= python3
 SRC := src
 
-.PHONY: all schematic place route zones pcb preview verify fabric fw-test fw-check check recv case drawing layout doc pdf clean help
+.PHONY: all schematic place fanout route zones pcb preview verify fabric fw-test fw-check check recv case drawing layout doc pdf clean help
 
 all: schematic pcb verify
 
@@ -13,8 +13,12 @@ schematic:
 place:
 	cd $(SRC) && $(PY) place.py
 
+# eMMC 窗口框球阵扇出（0.5mm 球距，通用 A* 布不进去，单独算）
+fanout:
+	cd $(SRC) && $(PY) fanout.py
+
 # 8 方向 A* 布线：多趟，失败网络下一趟优先，约 10–40 分钟
-route:
+route: fanout
 	cd $(SRC) && $(PY) route.py
 
 # 内电平面填充

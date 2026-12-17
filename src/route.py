@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""网格布线：0.05mm 栅格 / 8 方向 A* / 双层 F.Cu + B.Cu / 过孔 0.2-0.1"""
+"""网格布线：0.05mm 栅格 / 8 方向 A* / 四信号层 F.Cu+B.Cu+In2+In3 / 通孔 0.40-0.20"""
 import heapq, json, math, time, os
 import numpy as np
 import board as B
@@ -8,12 +8,15 @@ G = 0.05
 N = 720
 CLR = 0.10
 
-occ = np.full((2, N, N), -1, np.int16)     # 铜箔归属
-d15 = np.full((2, N, N), -1, np.int16)     # 膨胀 0.15，-3 多网络
-d30 = np.full((2, N, N), -1, np.int16)     # 膨胀 0.30
-d10 = np.full((2, N, N), -1, np.int16)     # 膨胀 0.10（BGA 区松弛）
-d35 = np.full((2, N, N), -1, np.int16)     # 膨胀 0.35（0.40 宽电源线）
-d45 = np.full((2, N, N), -1, np.int16)     # 膨胀 0.45（0.60 宽 VSYS）
+# 六层板：L1 F.Cu / L2 In1 GND / L3 In2 信号 / L4 In3 信号 / L5 In4 3V3 / L6 B.Cu
+# 布线器只调度 4 个信号层：0=F.Cu 1=B.Cu 2=In2 3=In3（GND/3V3 为整片平面）
+NL = 4
+occ = np.full((NL, N, N), -1, np.int16)    # 铜箔归属
+d15 = np.full((NL, N, N), -1, np.int16)    # 膨胀 0.15，-3 多网络
+d30 = np.full((NL, N, N), -1, np.int16)    # 膨胀 0.30
+d10 = np.full((NL, N, N), -1, np.int16)    # 膨胀 0.10（BGA 区松弛）
+d35 = np.full((NL, N, N), -1, np.int16)    # 膨胀 0.35（0.40 宽电源线）
+d45 = np.full((NL, N, N), -1, np.int16)    # 膨胀 0.45（0.60 宽 VSYS）
 FIXED_CU = None                            # 复位时由 init_occupancy() 生成
 
 
@@ -57,6 +60,14 @@ for p in PADS:
 NID = {n: i for i, n in enumerate(sorted(NETS))}
 PLANE = {"GND", "3V3"}
 
+# eMMC 窗口框球阵的确定性扇出（src/fanout.py 生成）：既有铜箔 + 布线锚点
+_FANP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fanout.json")
+FAN = json.load(open(_FANP)) if os.path.exists(_FANP) else dict(segs=[], vias=[], anchors={})
+ANCHOR = {}
+for _n, _lst in FAN.get("anchors", {}).items():
+    for _a in _lst:
+        ANCHOR[(_a["ref"], str(_a["n"]))] = (_a["x"], _a["y"])
+
 # WROOM-1 集成天线从左侧外伸；板内四层净空禁止所有新增走线。
 ANT = np.zeros((N, N), bool)
 _ai0, _ai1 = ix(0.0), ix(3.5)
@@ -77,7 +88,7 @@ def init_occupancy():
         a.fill(-1)
 
     # 禁区：板边 0.5 mm；天线净空另由 ANT 掩膜在 A* 里拦截。
-    for L in (0, 1):
+    for L in range(NL):
         for tar in (occ, d15, d30, d10, d35, d45):
             mark_rect(L, -1, -1, 37, 0.5, -2, tar)
             mark_rect(L, -1, 34.5, 37, 36, -2, tar)
@@ -85,12 +96,12 @@ def init_occupancy():
             mark_rect(L, 34.5, -1, 36, 36, -2, tar)
 
     for p in PADS:
-        if not p["net"]:
-            continue
-        nid = NID[p["net"]]
+        # 关键修正：没有网络的焊盘（NC 脚、eMMC 空球）同样是实铜，
+        # 一律按 -2 硬阻挡，绝不允许走线穿越。
+        nid = NID[p["net"]] if p["net"] else -2
         if p["shape"] == "circ":
             mark_disc(0, p["x"], p["y"], p["w"] / 2, nid, occ)
-            for L in (0, 1):
+            for L in range(NL):
                 mark_disc(L, p["x"], p["y"], p["w"] / 2 + 0.15, nid, d15)
                 mark_disc(L, p["x"], p["y"], p["w"] / 2 + 0.10, nid, d10)
                 mark_disc(L, p["x"], p["y"], p["w"] / 2 + 0.30, nid, d30)
@@ -99,7 +110,7 @@ def init_occupancy():
         else:
             mark_rect(0, p["x"] - p["w"] / 2, p["y"] - p["h"] / 2,
                       p["x"] + p["w"] / 2, p["y"] + p["h"] / 2, nid, occ)
-            for L in (0, 1):
+            for L in range(NL):
                 mark_rect(L, p["x"] - p["w"] / 2 - 0.15, p["y"] - p["h"] / 2 - 0.15,
                           p["x"] + p["w"] / 2 + 0.15, p["y"] + p["h"] / 2 + 0.15, nid, d15)
                 mark_rect(L, p["x"] - p["w"] / 2 - 0.10, p["y"] - p["h"] / 2 - 0.10,
@@ -133,7 +144,7 @@ def physical_block(nid, w):
     src = (occ != -1) & (occ != nid)       # 含板边 -2，绝不含当前网络
     out = np.zeros(src.shape, bool)
     # occ 的占据栅格是方形；额外覆盖 1 个栅格，避免仅检查中心点造成边缘短路。
-    r = int(math.ceil((w / 2 + 1.0 * G) / G))
+    r = int(math.ceil((w / 2 + 0.12) / G))
     for dy in range(-r, r + 1):
         for dx in range(-r, r + 1):
             if dx * dx + dy * dy > r * r:
@@ -173,14 +184,14 @@ def passable(L, i, j, nid, w):
 
 def via_free(i, j, nid):
     if RELAX[0] >= 3:
-        for L in (0, 1):
+        for L in range(NL):
             fixed = FIXED_CU[L, j, i]
             if occ[L, j, i] == -2 or (fixed != -1 and fixed != nid):
                 return False
         return True
     if RELAX[0] >= 2:
-        return not VIA_PHYS[0][0, j, i] and not VIA_PHYS[0][1, j, i]
-    for L in (0, 1):
+        return all(not VIA_PHYS[0][L, j, i] for L in range(NL))
+    for L in range(NL):
         v = d30[L, j, i]
         if v != -1 and v != nid:
             return False
@@ -188,6 +199,10 @@ def via_free(i, j, nid):
 
 
 def pad_cells(p):
+    key = (p["ref"], str(p["n"]))
+    if key in ANCHOR:               # 已由 fanout 引出，从锚点继续布
+        x, y = ANCHOR[key]
+        return [(ix(x), ix(y))]
     hx, hy = max(p["w"] / 2, 0.02), max(p["h"] / 2, 0.02)
     i0, i1 = ix(p["x"] - hx), ix(p["x"] + hx)
     j0, j1 = ix(p["y"] - hy), ix(p["y"] + hy)
@@ -200,7 +215,7 @@ def astar(nid, seeds, goals, w, max_expand=10**9):
     ti = sum(i for _, i, _ in goals) / len(goals)
     tj = sum(j for _, _, j in goals) / len(goals)
     INF = 1e18
-    d = [np.full((N, N), INF, np.float32), np.full((N, N), INF, np.float32)]
+    d = [np.full((N, N), INF, np.float32) for _ in range(NL)]
     pq = []
     for s0 in seeds:
         L0, i, j = s0
@@ -238,12 +253,17 @@ def astar(nid, seeds, goals, w, max_expand=10**9):
                 d[L][nj, ni] = nd
                 parent[(L, ni, nj)] = (L, i, j)
                 heapq.heappush(pq, (nd + hv(ni, nj, ti, tj), L, ni, nj))
-        oL = 1 - L
-        if passable(oL, i, j, nid, w) and via_free(i, j, nid):
+        # 通孔贯穿 6 层：任意两个信号层之间都能换层
+        for oL in range(NL):
+            if oL == L:
+                continue
+            if not (passable(oL, i, j, nid, w) and via_free(i, j, nid)):
+                continue
             nd = g + VIA
-            if RELAX[0] >= 3 and ((occ[0, j, i] != -1 and occ[0, j, i] != nid)
-                                  or (occ[1, j, i] != -1 and occ[1, j, i] != nid)):
-                nd += 80.0
+            if RELAX[0] >= 3:
+                for q in range(NL):
+                    if occ[q, j, i] != -1 and occ[q, j, i] != nid:
+                        nd += 80.0
             if nd < d[oL][j, i] - 1e-6:
                 d[oL][j, i] = nd
                 parent[(oL, i, j)] = (L, i, j)
@@ -275,12 +295,95 @@ def stamp(net, L, ax, ay, bx, by, w):
 
 def add_via(net, x, y):
     nid = NID[net]
-    for L in (0, 1):
-        mark_disc(L, x, y, 0.15, nid, occ)
-        mark_disc(L, x, y, 0.25, nid, d10)
-        mark_disc(L, x, y, 0.25, nid, d15)
+    for L in range(NL):
+        mark_disc(L, x, y, 0.20, nid, occ)      # 0.40 孔盘
+        mark_disc(L, x, y, 0.30, nid, d10)
+        mark_disc(L, x, y, 0.30, nid, d15)
         mark_disc(L, x, y, 0.50, nid, d30)
     VIAS.append((round(x, 3), round(y, 3), net))
+
+
+# ---------------------------------------------------------------- 平面缝合
+def _cell_ok(i, j, nid):
+    """0.40/0.20 过孔落在该栅格时，两层是否都还有 0.30 mm 净空。"""
+    if not (0 <= i < N and 0 <= j < N):
+        return False
+    for L in range(NL):
+        v = occ[L, j, i]
+        if v != -1 and v != nid:
+            return False
+        t = d30[L, j, i]
+        if t != -1 and t != nid:
+            return False
+    return True
+
+
+def _lead_ok(x0, y0, x1, y1, nid, w=0.10):
+    n = max(1, int(round(math.hypot(x1 - x0, y1 - y0) / G)))
+    for k in range(n + 1):
+        t = k / n
+        i, j = ix(x0 + (x1 - x0) * t), ix(y0 + (y1 - y0) * t)
+        for L in range(NL):
+            v = d10[L, j, i]
+            if v != -1 and v != nid:
+                return False
+    return True
+
+
+def stitch():
+    """给每个 GND/3V3 贴片焊盘打一颗 0.40/0.20 过孔接到内层平面。
+
+    这是原设计最致命的功能缺口：4 层板的内层是 GND / 3V3 平面，但全板 174 个
+    过孔全是信号换层用的，GND/3V3 焊盘一个都没接到平面上——等于整板没有地。
+    """
+    cnt, inpad = 0, 0
+    for p in PADS:
+        net = p["net"]
+        if net not in PLANE:
+            continue
+        nid = NID[net]
+        r = max(p["w"], p["h"]) / 2
+        if any(math.hypot(p["x"] - x, p["y"] - y) < 0.6 and vn == net for x, y, vn in VIAS):
+            continue
+        # 优先打在焊盘外侧（普通机械孔），实在没位置才退回盘中孔
+        cands = []
+        for d in (0.30, 0.40, 0.55, 0.70):
+            for (dx, dy, _c) in DIRS:
+                cands.append((p["x"] + dx * (r + d), p["y"] + dy * (r + d)))
+        if min(p["w"], p["h"]) >= 0.5:
+            cands.append((p["x"], p["y"]))
+        for (cx, cy) in cands:
+            if not (0.7 < cx < 34.3 and 0.7 < cy < 34.3):
+                continue
+            if ANT[min(N - 1, ix(cy)), min(N - 1, ix(cx))]:
+                continue
+            if not _cell_ok(ix(cx), ix(cy), nid):
+                continue
+            off = (cx, cy) != (p["x"], p["y"])
+            if off and not _lead_ok(p["x"], p["y"], cx, cy, nid):
+                continue
+            if off:
+                stamp(net, 0, p["x"], p["y"], cx, cy, 0.10)
+                SEGS.append((net, 0, round(p["x"], 3), round(p["y"], 3),
+                             round(cx, 3), round(cy, 3), 0.10))
+            else:
+                inpad += 1
+            add_via(net, cx, cy)
+            cnt += 1
+            break
+    return cnt, inpad
+
+
+def fanout_prep():
+    """eMMC 窗口框球阵的扇出：必须在线路之前铺好，否则球阵内部根本进不去。"""
+    for (net, L, ax, ay, bx, by, w) in FAN.get("segs", []):
+        stamp(net, L, ax, ay, bx, by, w)
+        SEGS.append((net, L, ax, ay, bx, by, w))
+    for (net, L, ax, ay, bx, by, w) in FAN.get("segs", []):
+        reg_seg(net, L, ax, ay, bx, by, w)
+    for (x, y, net) in FAN.get("vias", []):
+        add_via(net, x, y)
+    print(f"  eMMC 扇出 {len(FAN.get('segs', []))} 段 / {len(FAN.get('vias', []))} 孔", flush=True)
 
 
 def emit(net, path, w):
@@ -308,15 +411,74 @@ def emit(net, path, w):
     return segs, vias
 
 
+# ---------------------------------------------------------- 走线几何硬校验
+SGRID = {}          # (层, 1mm 桶 x, 1mm 桶 y) -> [(ax,ay,bx,by,w,net)]
+
+
+def _pt_seg(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
+    return math.hypot(px - ax - t * dx, py - ay - t * dy)
+
+
+def _ccw(ax, ay, bx, by, cx, cy):
+    return (cy - ay) * (bx - ax) - (by - ay) * (cx - ax)
+
+
+def seg_dist(a, b):
+    """两条线段的最小距离（相交返回 0）。"""
+    ax, ay, bx, by = a
+    cx, cy, dx, dy = b
+    d1, d2 = _ccw(ax, ay, bx, by, cx, cy), _ccw(ax, ay, bx, by, dx, dy)
+    d3, d4 = _ccw(cx, cy, dx, dy, ax, ay), _ccw(cx, cy, dx, dy, bx, by)
+    if ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0)):
+        return 0.0
+    return min(_pt_seg(ax, ay, cx, cy, dx, dy), _pt_seg(bx, by, cx, cy, dx, dy),
+               _pt_seg(cx, cy, ax, ay, bx, by), _pt_seg(dx, dy, ax, ay, bx, by))
+
+
+def reg_seg(net, L, ax, ay, bx, by, w):
+    x0, x1 = sorted((ax, bx))
+    y0, y1 = sorted((ay, by))
+    for gx in range(int(x0) - 1, int(x1) + 2):
+        for gy in range(int(y0) - 1, int(y1) + 2):
+            SGRID.setdefault((L, gx, gy), []).append((ax, ay, bx, by, w, net))
+
+
+def seg_clear(net, L, ax, ay, bx, by, w):
+    """新线段与已有同层铜箔的净空必须 >= 0.02 mm，否则判为短路。"""
+    x0, x1 = sorted((ax, bx))
+    y0, y1 = sorted((ay, by))
+    seen = set()
+    for gx in range(int(x0) - 1, int(x1) + 2):
+        for gy in range(int(y0) - 1, int(y1) + 2):
+            for (cx, cy, dx, dy, cw, cn) in SGRID.get((L, gx, gy), ()):
+                if cn == net:
+                    continue
+                key = (cx, cy, dx, dy, cn)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if seg_dist((ax, ay, bx, by), (cx, cy, dx, dy)) < (w + cw) / 2 + 0.02:
+                    return False
+    return True
+
+
 def commit(net, segs, vias, extra_vias=()):
     for (n, L, ax, ay, bx, by, w) in segs:
+        if not seg_clear(n, L, ax, ay, bx, by, w):
+            return False                     # 几何短路，整条网络退回重布
+    for (n, L, ax, ay, bx, by, w) in segs:
         stamp(n, L, ax, ay, bx, by, w)
+        reg_seg(n, L, ax, ay, bx, by, w)
         SEGS.append((n, L, round(ax, 3), round(ay, 3), round(bx, 3), round(by, 3), w))
     for (x, y) in list(vias) + list(extra_vias):
         add_via(net, x, y)
+    return True
 
 
-DENSE = {"U3"}
+DENSE = set()      # 原实现会在 BGA 球心打 0.10 通孔（不可制造），已废用
 
 
 def do_net(net, level=0):
@@ -427,6 +589,8 @@ def run_pass(order, tag):
     init_occupancy()
     SEGS.clear()
     VIAS.clear()
+    SGRID.clear()
+    fanout_prep()
     levels = {}
     fail = []
     t0 = time.time()
@@ -436,12 +600,14 @@ def run_pass(order, tag):
                   f"失败 {len(fail)}", flush=True)
         for level in (0, 1, 2):
             ok, segs, vias, extra = do_net(n, level)
-            if ok:
-                commit(n, segs, vias, extra_vias=extra)
+            if ok and commit(n, segs, vias, extra_vias=extra):
                 levels[n] = level
                 break
         else:
             fail.append(n)
+    # 真实流程反过来：先布电源/信号，最后在余量里补平面缝合孔
+    n_st, n_pad = stitch()
+    print(f"[{tag}] 平面缝合 {n_st} 孔（盘中孔 {n_pad}）", flush=True)
     print(f"[{tag}] 完成：未布通 {len(fail)} 段 {len(SEGS)} 孔 {len(VIAS)} "
           f"({round(time.time() - t0, 1)}s)", flush=True)
     return dict(fail=fail, levels=levels, segs=list(SEGS), vias=list(VIAS))

@@ -19,9 +19,10 @@ def uid():
     return str(uuid.uuid4())
 
 
-LAYERS = [("F.Cu", "signal"), ("In1.Cu", "power"), ("In2.Cu", "power"), ("B.Cu", "signal")]
-# 布线器用 0/1 表示两个走线层：0=F.Cu(L1)，1=B.Cu(L4)
-SEGLAY = {0: 0, 1: 3}
+LAYERS = [("F.Cu", "signal"), ("In1.Cu", "power"), ("In2.Cu", "signal"),
+          ("In3.Cu", "signal"), ("In4.Cu", "power"), ("B.Cu", "signal")]
+# 布线器用 0/1/2/3 表示四个信号层：0=F.Cu(L1) 1=B.Cu(L6) 2=In2(L3) 3=In3(L4)
+SEGLAY = {0: 0, 1: 5, 2: 2, 3: 3}
 
 
 # ---------------------------------------------------------------- KiCad
@@ -31,11 +32,13 @@ def kicad(path):
     s.append('  (general (thickness 1.6) (legacy_teardrops no))')
     s.append('  (paper "A4")')
     s.append('  (title_block (title "Butler M35 Wearable Node") (date "2026-12-11") '
-             f'(rev "{B.M.REV}") (company "Butler / HelloEveryboby") (comment 1 "35x35mm 4-layer ESP32-S3-WROOM-1-N16R8 + IR + PN532"))')
+             f'(rev "{B.M.REV}") (company "Butler / HelloEveryboby") (comment 1 "35x35mm 6-layer ESP32-S3-WROOM-1-N16R8 + IR + PN532"))')
     s.append('  (layers')
     s.append('    (0 "F.Cu" signal)')
     s.append('    (1 "In1.Cu" power)')
-    s.append('    (2 "In2.Cu" power)')
+    s.append('    (2 "In2.Cu" signal)')
+    s.append('    (3 "In3.Cu" signal)')
+    s.append('    (4 "In4.Cu" power)')
     s.append('    (31 "B.Cu" signal)')
     s.append('    (36 "B.SilkS" user "B.Silkscreen")')
     s.append('    (37 "F.SilkS" user "F.Silkscreen")')
@@ -101,7 +104,7 @@ def kicad(path):
                  f'(layer "{LAYERS[SEGLAY[L]][0]}") (net {NID[n]}) (uuid "{uid()}"))')
     # 过孔
     for x, y, n in R["vias"]:
-        s.append(f'  (via (at {x} {ky(y)}) (size 0.3) (drill 0.15) '
+        s.append(f'  (via (at {x} {ky(y)}) (size 0.40) (drill 0.20) '
                  f'(layers "F.Cu" "B.Cu") (net {NID[n]}) (uuid "{uid()}"))')
 
     # 平面
@@ -110,7 +113,7 @@ def kicad(path):
     s.append('    (fill (thermal_gap 0.3) (thermal_bridge_width 0.3))')
     s.append('    (polygon (pts (xy 0.4 0.4) (xy 34.6 0.4) (xy 34.6 34.6) (xy 0.4 34.6)))')
     s.append('  )')
-    s.append(f'  (zone (net {NID["3V3"]}) (net_name "3V3") (layer "In2.Cu") (uuid "{uid()}") '
+    s.append(f'  (zone (net {NID["3V3"]}) (net_name "3V3") (layer "In4.Cu") (uuid "{uid()}") '
              '(hatch edge 0.508) (connect_pads (clearance 0.2)) (min_thickness 0.2) (filled yes)')
     s.append('    (fill (thermal_gap 0.3) (thermal_bridge_width 0.3))')
     s.append('    (polygon (pts (xy 0.4 0.4) (xy 34.6 0.4) (xy 34.6 34.6) (xy 0.4 34.6)))')
@@ -126,6 +129,8 @@ def kicad(path):
         s.append(f'  (zone (net 0) (net_name "") (layer "{lay}") (uuid "{uid()}") (hatch edge 0.508)')
         s.append('    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) '
                  '(copperpour not_allowed) (footprints allowed))')
+        # 模组天线从左侧板边外伸，实测禁区是 y 17~35（板坐标），
+        # KiCad 用的是翻转后的 y，所以这里写 0~18 对应该区域。
         s.append('    (polygon (pts (xy 0.0 0.0) (xy 3.5 0.0) (xy 3.5 18.0) (xy 0.0 18.0)))')
         s.append('  )')
     s.append(')')
@@ -178,7 +183,7 @@ class Gerber:
 
 def gerbers(outdir):
     os.makedirs(outdir, exist_ok=True)
-    names = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]
+    names = ["F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"]
     for L, nm in enumerate(names):
         g = Gerber(nm)
         # 走线
@@ -195,15 +200,15 @@ def gerbers(outdir):
                 d = g.ap("C", a["w"]) if a["shape"] == "circ" else g.ap("R", a["w"], a["h"])
                 g.flash(a["x"], ky(a["y"]), d)
         for x, y, n in R["vias"]:
-            d = g.ap("C", 0.3)
+            d = g.ap("C", 0.40)
             g.flash(x, ky(y), d)
-        # 平面（L2 GND / L3 3V3 / L4 底层 GND 铺铜）
+        # 平面（L2 In1 GND / L5 In4 3V3 / L6 底层 GND 铺铜）；In2/In3 为信号层
         z = None
         if L == 1:
             z = Z["gnd"]
-        elif L == 2:
+        elif L == 4:
             z = Z["v33"]
-        elif L == 3:
+        elif L == 5:
             z = Z["bcu"]
         if z:
             for ring in z["ext"]:
@@ -254,13 +259,11 @@ def gerbers(outdir):
 
     # 钻孔
     drl = ["M48", "FMAT,2", "METRIC,TZ",
-           "T1C0.150", "T2C0.100", "%", "G90", "G05"]
+           "T1C0.200", "%", "G90", "G05"]
     holes = []
     for x, y, n in R["vias"]:
-        bx0, by0, bx1, by1 = B.body_rect(B.M.C["U3"])
-        inbga = bx0 < x < bx1 and by0 < y < by1
-        holes.append((2 if inbga else 1, x, y))
-    for t in (1, 2):
+        holes.append((1, x, y))
+    for t in (1,):
         pts = [(x, y) for (tt, x, y) in holes if tt == t]
         if not pts:
             continue
